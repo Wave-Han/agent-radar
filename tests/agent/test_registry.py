@@ -49,3 +49,14 @@ def test_subset_does_not_mutate_original():
     reg.register(_spec("b"), lambda **kw: "B")
     reg.subset(["a"])
     assert reg.names() == ["a", "b"]
+
+
+def test_subset_names_are_canonical_sorted_order():
+    # frozenset iteration order varies per process (PYTHONHASHSEED);
+    # subset output must be stable so the tools array sent to the
+    # model is reproducible across restarts.
+    reg = ToolRegistry()
+    for n in ["c", "a", "b"]:
+        reg.register(_spec(n), lambda **kw: "ok")
+    sub = reg.subset(["b", "c", "a"])
+    assert sub.names() == ["a", "b", "c"]

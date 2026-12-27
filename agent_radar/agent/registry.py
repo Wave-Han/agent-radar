@@ -35,9 +35,11 @@ class ToolRegistry:
         """Return a new registry holding only the named tools (shared Tool objects).
 
         Fails fast on unknown names so typos surface at wiring time,
-        not on the first expert turn.
+        not on the first expert turn. Output order is canonical (sorted)
+        so the tools array sent to the model is reproducible across
+        processes regardless of the input iterable's order.
         """
-        wanted = list(names)
+        wanted = sorted(names)
         unknown = [n for n in wanted if n not in self._tools]
         if unknown:
             raise KeyError(
