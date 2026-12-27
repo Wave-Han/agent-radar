@@ -1,4 +1,4 @@
-from agent_radar.agent.experts import EXPERT_PROMPTS
+from agent_radar.agent.experts import EXPERT_PROMPTS, EXPERT_TOOLS
 from agent_radar.agent.registry import ToolRegistry
 from agent_radar.brief import REPORT_DIMS, _is_smtp_configured, generate_brief
 from agent_radar.config import Config
@@ -16,12 +16,39 @@ class _SectionClient:
         return ChatResponse(content=next(self._replies))
 
 
+class _ToolsClient:
+    """Returns canned replies while recording the tools of every expert turn."""
+    def __init__(self):
+        self.tool_batches = []
+        self._replies = iter(["趋势段", "就业段", "行业段"])
+
+    def chat(self, messages, tools, tool_choice="auto"):
+        self.tool_batches.append({t["function"]["name"] for t in tools})
+        return ChatResponse(content=next(self._replies))
+
+
+def _full_registry():
+    reg = ToolRegistry()
+    for name in ["github_stats", "search_docs", "read_profile",
+                 "update_profile", "read_memory", "write_memory"]:
+        reg.register({"type": "function", "function": {
+            "name": name, "parameters": {"type": "object", "properties": {}}}},
+            lambda **kw: "ok")
+    return reg
+
+
+def test_brief_experts_get_only_their_tools():
+    client = _ToolsClient()
+    generate_brief(client, _full_registry())
+    assert client.tool_batches == [set(EXPERT_TOOLS[d]) for d, _ in REPORT_DIMS]
+
+
 def test_report_dims_are_three_expected():
     assert [d for d, _ in REPORT_DIMS] == ["trend", "jobs", "industry"]
 
 
 def test_generate_brief_has_header_and_three_sections():
-    brief = generate_brief(_SectionClient(), ToolRegistry())
+    brief = generate_brief(_SectionClient(), _full_registry())
     assert brief.startswith("# AgentRadar 周报")
     assert "## 技术趋势" in brief
     assert "## 就业行情" in brief
@@ -31,7 +58,7 @@ def test_generate_brief_has_header_and_three_sections():
 
 def test_generate_brief_uses_each_expert_prompt_in_order():
     client = _SectionClient()
-    generate_brief(client, ToolRegistry())
+    generate_brief(client, _full_registry())
     assert client.systems == [
         EXPERT_PROMPTS["trend"],
         EXPERT_PROMPTS["jobs"],
