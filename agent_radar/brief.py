@@ -1,5 +1,5 @@
 """Generate a trend+jobs+industry brief and (optionally) email it."""
-from agent_radar.agent.experts import EXPERT_PROMPTS
+from agent_radar.agent.experts import EXPERT_PROMPTS, EXPERT_TOOLS
 from agent_radar.agent.loop import AgentLoop, Answer
 from agent_radar.config import Config, ensure_utf8_stdout, load_config
 from agent_radar.notify import send_email
@@ -18,7 +18,7 @@ def generate_brief(client, registry, max_iterations: int = 8) -> str:
     for dim, title in REPORT_DIMS:
         expert = AgentLoop(
             client,
-            registry,
+            registry.subset(EXPERT_TOOLS[dim]),
             max_iterations=max_iterations,
             system_prompt=EXPERT_PROMPTS[dim],
         )

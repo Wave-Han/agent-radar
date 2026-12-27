@@ -1,5 +1,5 @@
 """Orchestrator: classifies a user message and routes it to a dimension expert."""
-from agent_radar.agent.experts import DIMENSIONS, EXPERT_PROMPTS
+from agent_radar.agent.experts import DIMENSIONS, EXPERT_PROMPTS, EXPERT_TOOLS
 from agent_radar.agent.loop import AgentLoop, Answer
 from agent_radar.llm.client import ChatClient
 
@@ -55,7 +55,7 @@ class Orchestrator:
         dim = self.route(user_message)
         expert = AgentLoop(
             self._client,
-            self._registry,
+            self._registry.subset(EXPERT_TOOLS[dim]),
             max_iterations=self._max,
             system_prompt=EXPERT_PROMPTS[dim],
         )
@@ -67,7 +67,7 @@ class Orchestrator:
         yield {"type": "route", "dim": dim}
         expert = AgentLoop(
             self._client,
-            self._registry,
+            self._registry.subset(EXPERT_TOOLS[dim]),
             max_iterations=self._max,
             system_prompt=EXPERT_PROMPTS[dim],
         )
@@ -80,7 +80,7 @@ class Orchestrator:
 
         def run_expert(dim: str) -> dict:
             expert = AgentLoop(
-                self._client, self._registry,
+                self._client, self._registry.subset(EXPERT_TOOLS[dim]),
                 max_iterations=self._max,
                 system_prompt=EXPERT_PROMPTS[dim],
             )

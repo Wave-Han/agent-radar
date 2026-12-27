@@ -1,3 +1,4 @@
+from agent_radar.agent.experts import EXPERT_TOOLS
 from agent_radar.agent.orchestrator import Orchestrator
 from agent_radar.agent.registry import ToolRegistry
 from agent_radar.llm.client import ChatResponse
@@ -23,6 +24,48 @@ def _empty_registry():
     return ToolRegistry()
 
 
+def _full_registry():
+    reg = ToolRegistry()
+    for name in ["github_stats", "search_docs", "read_profile",
+                 "update_profile", "read_memory", "write_memory"]:
+        reg.register({"type": "function", "function": {
+            "name": name, "parameters": {"type": "object", "properties": {}}}},
+            lambda **kw: "ok")
+    return reg
+
+
+class _CaptureToolsClient:
+    """chat() returns plain text; records tools of every non-empty-tools call."""
+    def __init__(self, label):
+        self._label = label
+        self.tool_batches = []
+
+    def chat(self, messages, tools, tool_choice="auto"):
+        if tools:
+            self.tool_batches.append({t["function"]["name"] for t in tools})
+        if not self.tool_batches and not tools:
+            return ChatResponse(content=self._label)  # router turn
+        return ChatResponse(content="expert-answer")
+
+
+def test_run_expert_gets_only_its_tools():
+    for dim in ["trend", "jobs", "industry", "learning", "general"]:
+        client = _CaptureToolsClient(dim)
+        orch = Orchestrator(client, _full_registry())
+        orch.run("问题")
+        assert client.tool_batches == [set(EXPERT_TOOLS[dim])]
+
+
+def test_run_parallel_experts_get_only_their_tools():
+    client = _CaptureToolsClient("jobs")
+    orch = Orchestrator(client, _full_registry())
+    orch.run_parallel("问题", dims=["trend", "jobs"])
+    # Order-insensitive: two worker threads may append in either order.
+    assert len(client.tool_batches) == 2
+    assert {frozenset(b) for b in client.tool_batches} == {
+        frozenset(EXPERT_TOOLS["trend"]), frozenset(EXPERT_TOOLS["jobs"])}
+
+
 def test_route_returns_each_dimension():
     for label in ["trend", "jobs", "industry", "learning", "general"]:
         orch = Orchestrator(_ScriptedClient(label), _empty_registry())
@@ -46,7 +89,7 @@ def test_route_empty_content_falls_back_to_general():
 
 def test_run_routes_to_expert_and_returns_answer():
     client = _ScriptedClient("jobs", expert_reply="就业答案")
-    orch = Orchestrator(client, _empty_registry())
+    orch = Orchestrator(client, _full_registry())
     ans = orch.run("AI agent 就业?")
     assert ans.content == "就业答案"
     # the expert turn used the jobs expert prompt
@@ -66,7 +109,7 @@ class _StreamRouteClient:
 
 
 def test_run_stream_emits_route_then_expert_events():
-    orch = Orchestrator(_StreamRouteClient("jobs"), _empty_registry())
+    orch = Orchestrator(_StreamRouteClient("jobs"), _full_registry())
     events = list(orch.run_stream("AI agent 就业?"))
     assert events[0] == {"type": "route", "dim": "jobs"}
     assert events[1] == {"type": "delta", "content": "就业答案"}
@@ -137,7 +180,7 @@ class _ParallelMockClient:
 
 def test_run_parallel_runs_experts_and_synthesizes():
     client = _ParallelMockClient()
-    orch = Orchestrator(client, _empty_registry())
+    orch = Orchestrator(client, _full_registry())
     ans = orch.run_parallel("AI agent 全景分析", ["trend", "jobs", "industry"])
     assert ans.content == "synthesized-result"
     assert client.expert_count == 3
@@ -155,7 +198,7 @@ def test_run_parallel_aggregates_tokens():
             return ChatResponse(content="expert", usage={"total_tokens": 100})
 
     client = _TokenClient()
-    orch = Orchestrator(client, _empty_registry())
+    orch = Orchestrator(client, _full_registry())
     ans = orch.run_parallel("test", ["trend", "jobs", "industry"])
     assert ans.total_tokens == 300  # 3 experts × 100 tokens each
 
@@ -170,7 +213,7 @@ def test_synthesize_prompt_contains_expert_outputs():
                 return ChatResponse(content="ok")
             return ChatResponse(content="expert-answer")
 
-    orch = Orchestrator(_CaptureClient(), _empty_registry())
+    orch = Orchestrator(_CaptureClient(), _full_registry())
     orch.run_parallel("test question", ["trend", "jobs"])
     assert len(captured) == 1
     assert "trend" in captured[0]
