@@ -21,6 +21,7 @@
 | + | 概念课 | 安全与成本 | prompt injection(直接/间接)、token 成本结构 | — |
 | 13 | 加固 | 注入防护声明 + tokens 可见化 | 声明隔离、usage 链路、防呆设计 | 104 |
 | 14 | EDD 收官 | eval 实跑 → GBK 崩溃修复 → 100% | Windows GBK 坑、fallback 真实验证、EDD 完整闭环 | 105 |
+| 17 | 工具子集 | 每专家只注册相关工具(EXPERT_TOOLS + registry.subset) | prompt/注册表强一致测试、schema 6→2/3 省 token、fail-fast 防呆 | 130 |
 
 ## 二、知识体系(五大板块)
 
@@ -97,9 +98,9 @@
 - usage 日志:从 `ChatResponse.raw` 取 token 数打印,让成本可见
 
 **中期**
-- 模型分层(route 用 flash,专家用强模型)
-- 回答质量 Evals(LLM-as-judge 第二层)
-- 工具子集(每专家只注册相关工具)
+- ✅ 模型分层(route 用 flash,专家用强模型)
+- ✅ 回答质量 Evals(LLM-as-judge 第二层)
+- ✅ 工具子集(每专家只注册相关工具,`EXPERT_TOOLS` + `registry.subset`,prompt 一致性测试锁死)
 
 **远期(新领域)**
 - MCP 协议(把工具做成 MCP server)
