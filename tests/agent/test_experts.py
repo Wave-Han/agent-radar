@@ -1,9 +1,31 @@
-from agent_radar.agent.experts import DIMENSIONS, EXPERT_PROMPTS
+from agent_radar.agent.experts import DIMENSIONS, EXPERT_PROMPTS, EXPERT_TOOLS
 from agent_radar.agent.loop import SYSTEM_PROMPT
+
+_ALL_TOOLS = {"github_stats", "search_docs", "read_profile",
+              "update_profile", "read_memory", "write_memory"}
 
 
 def test_all_five_dimensions_present():
     assert set(EXPERT_PROMPTS) == {"trend", "jobs", "industry", "learning", "general"}
+
+
+def test_expert_tools_keys_match_prompt_dims():
+    assert set(EXPERT_TOOLS) == set(DIMENSIONS)
+
+
+def test_expert_tools_are_subset_of_all_tools():
+    for names in EXPERT_TOOLS.values():
+        assert names <= _ALL_TOOLS
+
+
+def test_general_keeps_all_tools():
+    assert EXPERT_TOOLS["general"] == _ALL_TOOLS
+
+
+def test_prompt_mentions_exactly_its_tools():
+    for dim, prompt in EXPERT_PROMPTS.items():
+        mentioned = {t for t in _ALL_TOOLS if t in prompt}
+        assert mentioned == set(EXPERT_TOOLS[dim]), f"drift in {dim}"
 
 
 def test_jobs_prompt_references_job_card_template():
