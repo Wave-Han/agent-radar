@@ -16,6 +16,17 @@ def test_build_registry_registers_all_tools(tmp_db):
     } <= set(reg.names())
 
 
+def test_expert_tools_resolve_against_real_registry(tmp_db):
+    # Guard: any EXPERT_TOOLS name that drifts from a real registered tool
+    # fails here at test time, instead of KeyError on every expert turn.
+    from agent_radar.agent.experts import EXPERT_TOOLS
+
+    init_db(tmp_db)
+    reg = cli.build_registry(tmp_db, GitHubClient())
+    for dim, names in EXPERT_TOOLS.items():
+        assert set(reg.subset(names).names()) == set(names), dim
+
+
 def test_onboard_skips_when_role_exists(tmp_db, monkeypatch):
     init_db(tmp_db)
     save_profile(tmp_db, {"role": "backend"})

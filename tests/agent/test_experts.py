@@ -28,6 +28,13 @@ def test_prompt_mentions_exactly_its_tools():
         assert mentioned == set(EXPERT_TOOLS[dim]), f"drift in {dim}"
 
 
+def test_specialized_prompts_keep_read_profile_instruction():
+    # Personalization is the product's core promise: reading the profile
+    # must stay an instruction ("回答前用"), not a mere capability listing.
+    for dim in ("trend", "jobs", "industry", "learning"):
+        assert "回答前用 read_profile" in EXPERT_PROMPTS[dim], dim
+
+
 def test_jobs_prompt_references_job_card_template():
     assert "岗位方向" in EXPERT_PROMPTS["jobs"]
     assert "近似" in EXPERT_PROMPTS["jobs"]

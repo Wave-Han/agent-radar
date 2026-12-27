@@ -24,7 +24,7 @@ EXPERT_TOOLS: dict[str, frozenset[str]] = {
 
 # One-line hint per tool; dict order is the generated-hint order.
 _TOOL_HINTS = {
-    "read_profile": "read_profile 了解用户背景",
+    "read_profile": "回答前用 read_profile 了解用户背景",
     "update_profile": "update_profile 记录提问中透露的新背景",
     "github_stats": "github_stats 核实仓库热度",
     "search_docs": "search_docs 检索私有文档知识库",

@@ -60,8 +60,10 @@ def test_run_parallel_experts_get_only_their_tools():
     client = _CaptureToolsClient("jobs")
     orch = Orchestrator(client, _full_registry())
     orch.run_parallel("问题", dims=["trend", "jobs"])
-    assert client.tool_batches == [set(EXPERT_TOOLS["trend"]),
-                                   set(EXPERT_TOOLS["jobs"])]
+    # Order-insensitive: two worker threads may append in either order.
+    assert len(client.tool_batches) == 2
+    assert {frozenset(b) for b in client.tool_batches} == {
+        frozenset(EXPERT_TOOLS["trend"]), frozenset(EXPERT_TOOLS["jobs"])}
 
 
 def test_route_returns_each_dimension():
