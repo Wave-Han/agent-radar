@@ -1,6 +1,6 @@
 """Tool registry: register schemas, export for the model, dispatch calls."""
 from dataclasses import dataclass
-from typing import Callable
+from typing import Callable, Iterable
 
 
 @dataclass
@@ -30,6 +30,24 @@ class ToolRegistry:
             return tool.fn(**arguments)
         except Exception as e:  # noqa: BLE001 - return error string to the model
             return f"Tool '{name}' failed: {e}"
+
+    def subset(self, names: Iterable[str]) -> "ToolRegistry":
+        """Return a new registry holding only the named tools (shared Tool objects).
+
+        Fails fast on unknown names so typos surface at wiring time,
+        not on the first expert turn.
+        """
+        wanted = list(names)
+        unknown = [n for n in wanted if n not in self._tools]
+        if unknown:
+            raise KeyError(
+                f"unknown tool names in subset: {unknown}; "
+                f"registered: {self.names()}"
+            )
+        sub = ToolRegistry()
+        for n in wanted:
+            sub._tools[n] = self._tools[n]
+        return sub
 
     def names(self) -> list[str]:
         return list(self._tools)

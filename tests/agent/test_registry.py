@@ -1,3 +1,5 @@
+import pytest
+
 from agent_radar.agent.registry import ToolRegistry
 
 
@@ -22,3 +24,28 @@ def test_execute_returns_error_string_on_exception():
     reg.register(_spec("boom"), boom)
     out = reg.execute("boom", {})
     assert "failed" in out and "nope" in out
+
+
+def test_subset_returns_filtered_registry():
+    reg = ToolRegistry()
+    reg.register(_spec("a"), lambda **kw: "A")
+    reg.register(_spec("b"), lambda **kw: "B")
+    sub = reg.subset(["b"])
+    assert sub.names() == ["b"]
+    assert sub.execute("b", {}) == "B"
+    assert [s["function"]["name"] for s in sub.to_tools_param()] == ["b"]
+
+
+def test_subset_fail_fast_on_unknown_name():
+    reg = ToolRegistry()
+    reg.register(_spec("a"), lambda **kw: "A")
+    with pytest.raises(KeyError):
+        reg.subset(["a", "nope"])
+
+
+def test_subset_does_not_mutate_original():
+    reg = ToolRegistry()
+    reg.register(_spec("a"), lambda **kw: "A")
+    reg.register(_spec("b"), lambda **kw: "B")
+    reg.subset(["a"])
+    assert reg.names() == ["a", "b"]
