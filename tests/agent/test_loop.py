@@ -70,6 +70,40 @@ def test_run_keeps_content_emitted_alongside_tool_calls():
     assert "已记录" in ans.content
 
 
+def test_run_emits_full_event_sequence_with_parentage():
+    events = []
+
+    def on_event(event, span_id, parent_id, name, data):
+        events.append({"event": event, "span": span_id,
+                       "parent": parent_id, "name": name})
+
+    client = FakeClient([
+        _resp(tool_calls=[ToolCall(id="1", name="echo", arguments={})]),
+        _resp(content="done"),
+    ])
+    ans = AgentLoop(client, _echo_registry(),
+                    on_event=on_event, trace_name="expert:jobs").run("hi")
+    kinds = [e["event"] for e in events]
+    # exact sequence: one expert.start; EVERY turn has start+done;
+    # tool events sit inside their turn (plan's comment missed turn-2 start)
+    assert kinds == ["expert.start", "turn.start", "tool.call",
+                     "tool.result", "turn.done", "turn.start", "turn.done"]
+    # parentage: tools under their turn, turns under the expert span
+    expert_span = events[0]["span"]
+    turn_start = next(e for e in events if e["event"] == "turn.start")
+    tool_evt = next(e for e in events if e["event"] == "tool.call")
+    assert tool_evt["parent"] == turn_start["span"]
+    assert turn_start["parent"] == expert_span
+    assert events[0]["name"] == "expert:jobs"
+    assert ans.trace_id is None  # filled by orchestrator, not the loop
+
+
+def test_run_without_on_event_unchanged():
+    client = FakeClient([_resp(content="ok")])
+    ans = AgentLoop(client, _echo_registry()).run("hi")
+    assert ans.content == "ok"
+
+
 def test_loop_caps_at_max_iterations():
     # Always requests a tool call -> never terminates naturally.
     forever = _resp(tool_calls=[ToolCall(id="1", name="echo", arguments={})])

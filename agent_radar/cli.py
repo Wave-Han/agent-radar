@@ -68,10 +68,18 @@ def build_client(config: Config):
     return primary
 
 
-def build_orchestrator(client, registry, max_iterations: int = 8, route_client=None):
+def build_orchestrator(client, registry, max_iterations: int = 8, route_client=None,
+                       trace_dir: str | None = "traces"):
     """Build the multi-agent Orchestrator (routes to dimension experts)."""
     return Orchestrator(client, registry, max_iterations=max_iterations,
-                        route_client=route_client)
+                        route_client=route_client, trace_dir=trace_dir)
+
+
+def print_answer_summary(ans) -> None:
+    """One-line post-answer summary: trace id, tools, tokens."""
+    tools = ",".join(ans.tools_used) or "-"
+    trace = ans.trace_id or "-"
+    print(f"[trace {trace}] tools={tools} tokens={ans.total_tokens}")
 
 
 def run_turn(loop, user: str):
@@ -128,10 +136,7 @@ def main(config: Config | None = None) -> None:
                     question, ["trend", "jobs", "industry"]
                 )
                 print(f"\nAgentRadar: {ans.content}")
-                if ans.tools_used:
-                    print(f"(使用工具: {', '.join(ans.tools_used)})")
-                if ans.total_tokens:
-                    print(f"(tokens: {ans.total_tokens})")
+                print_answer_summary(ans)
             except Exception as e:  # noqa: BLE001 - keep REPL alive
                 print(f"⚠️ 并行分析失败: {e}")
             print()
@@ -140,10 +145,7 @@ def main(config: Config | None = None) -> None:
         if ans is None:
             continue
         print(f"\nAgentRadar: {ans.content}")
-        if ans.tools_used:
-            print(f"(使用工具: {', '.join(ans.tools_used)})")
-        if ans.total_tokens:
-            print(f"(tokens: {ans.total_tokens})")
+        print_answer_summary(ans)
         print()
 
 

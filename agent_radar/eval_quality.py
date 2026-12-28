@@ -160,7 +160,8 @@ def main(limit=None) -> None:
     registry = build_registry(conn, GitHubClient(token=config.github_token),
                               embedder,
                               searcher=ZhipuSearchClient(config.zhipu_api_key))
-    orchestrator = Orchestrator(client, registry, max_iterations=config.max_iterations)
+    orchestrator = Orchestrator(client, registry, max_iterations=config.max_iterations,
+                               trace_dir="traces")
 
     cases = QUALITY_CASES[:limit] if limit else QUALITY_CASES
     print(f"质量评估:共 {len(cases)} 题(每题完整跑 agent + 1 次 judge,可能需要几分钟)...\n")

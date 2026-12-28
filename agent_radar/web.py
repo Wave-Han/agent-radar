@@ -1,11 +1,16 @@
-"""Web UI: FastAPI app + single-page HTML (chat + weekly brief)."""
+"""Web UI: FastAPI app + single-page HTML (chat + weekly brief + traces)."""
 import json
+import re
+from html import escape
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.responses import HTMLResponse, StreamingResponse
 from pydantic import BaseModel
 
+from agent_radar.agent.tracing import list_traces, load_trace
 from agent_radar.config import ensure_utf8_stdout, load_config
+
+_TRACE_ID_RE = re.compile(r"[0-9a-f]{8}-\d{14}")
 
 
 class ChatIn(BaseModel):
@@ -94,6 +99,10 @@ async function send() {
             thinking.textContent += "\\n[调用工具:" + ev.name + "]";
           } else if (ev.type === "error") {
             thinking.textContent += "\\n⚠️ " + ev.message;
+          } else if (ev.type === "done") {
+            if (ev.trace_id) {
+              thinking.insertAdjacentHTML("beforeend", "\\n<a href='/traces/" + ev.trace_id + "' target='_blank'>[trace]</a>");
+            }
           }
           log.scrollTop = log.scrollHeight;
         }
@@ -127,13 +136,50 @@ document.getElementById("brief-btn").addEventListener("click", async () => {
 """
 
 
-def build_app(orchestrator, brief_fn):
+def build_app(orchestrator, brief_fn, trace_dir: str = "traces"):
     """Build the FastAPI app with injected orchestrator + brief function."""
     app = FastAPI(title="AgentRadar")
 
     @app.get("/", response_class=HTMLResponse)
     def index():
         return INDEX_HTML
+
+    @app.get("/traces", response_class=HTMLResponse)
+    def traces():
+        rows = "".join(
+            f'<li><a href="/traces/{escape(t["trace_id"])}">'
+            f"{escape(t['name'] or 'trace')} — {escape(t['summary'])}</a></li>"
+            for t in list_traces(trace_dir)
+        )
+        return HTMLResponse(f"<h1>AgentRadar traces</h1><ul>{rows}</ul>")
+
+    @app.get("/traces/{trace_id}", response_class=HTMLResponse)
+    def trace_detail(trace_id: str):
+        # Strict format check: trace ids are uuid8-timestamp; anything else
+        # (path traversal like ../.env) is a 404, never a file read.
+        if not _TRACE_ID_RE.fullmatch(trace_id):
+            raise HTTPException(status_code=404)
+        trace = load_trace(trace_dir, trace_id)
+        if trace is None:
+            raise HTTPException(status_code=404)
+        # Span depth: parents come before children in emission order.
+        depths: dict[str, int] = {}
+        lines = []
+        for e in trace.get("events", []):
+            parent = e.get("parent_id", "")
+            depth = depths.get(parent, -1) + 1 if parent else 0
+            depths[e.get("span_id", "")] = depth
+            data = e.get("data", {})
+            meta = " ".join(f"{k}={v}" for k, v in data.items()) or ""
+            lines.append(
+                f'<div>{"&nbsp;" * (depth * 8)}'
+                f"{escape(e.get('name', ''))} · {escape(e.get('event', ''))} "
+                f"{escape(str(meta))}</div>"
+            )
+        head = (f"<h1>trace {escape(trace_id)}</h1>"
+                f"<p>{escape(str(trace.get('duration_ms', 0)))}ms · "
+                f"events={len(trace.get('events', []))}</p>")
+        return HTMLResponse(head + "\n".join(lines))
 
     @app.post("/chat")
     def chat(chat_in: ChatIn):
@@ -173,7 +219,8 @@ def main():
     client = build_client(config)
     registry = build_registry(conn, GitHubClient(token=config.github_token),
                               searcher=ZhipuSearchClient(config.zhipu_api_key))
-    orchestrator = Orchestrator(client, registry, max_iterations=config.max_iterations)
+    orchestrator = Orchestrator(client, registry, max_iterations=config.max_iterations,
+                               trace_dir="traces")
     brief_fn = lambda: generate_brief(client, registry, max_iterations=config.max_iterations)
     app = build_app(orchestrator, brief_fn)
     import os

@@ -96,3 +96,14 @@ def test_build_orchestrator_returns_orchestrator():
 
     orch = cli.build_orchestrator(_C(), object())  # registry unused at construction
     assert isinstance(orch, Orchestrator)
+
+
+def test_print_answer_summary_includes_trace_and_tokens(capsys):
+    from agent_radar.agent.loop import Answer
+    from agent_radar.cli import print_answer_summary
+
+    print_answer_summary(Answer(content="x", tools_used=["web_search"],
+                                 total_tokens=42,
+                                 trace_id="abcd1234-20261228000000"))
+    out = capsys.readouterr().out
+    assert "abcd1234" in out and "42" in out and "web_search" in out

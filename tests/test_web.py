@@ -79,3 +79,45 @@ def test_main_raises_without_key(monkeypatch):
     except SystemExit:
         raised = True
     assert raised
+
+
+# ── Traces endpoints ──────────────────────────────────────────────
+
+def _write_traces(tmp_path, names):
+    from agent_radar.agent.tracing import TraceCollector
+    for name in names:
+        c = TraceCollector(trace_dir=str(tmp_path), name=name)
+        c.emit("run.start", "s1", "", "orchestrator.run", {"question": "薪资?"})
+        c.finish()
+
+
+def test_traces_list_endpoint_renders_from_directory(tmp_path):
+    _write_traces(tmp_path, ["run0", "run1"])
+    app = build_app(_FakeOrch(), _brief_fn, trace_dir=str(tmp_path))
+    html = TestClient(app).get("/traces").text
+    assert "run0" in html and "run1" in html
+
+
+def test_traces_detail_endpoint_renders_event_tree(tmp_path):
+    from agent_radar.agent.tracing import TraceCollector
+    c = TraceCollector(trace_dir=str(tmp_path), name="run")
+    c.emit("run.start", "s1", "", "orchestrator.run", {"question": "薪资?"})
+    c.finish()
+    app = build_app(_FakeOrch(), _brief_fn, trace_dir=str(tmp_path))
+    html = TestClient(app).get(f"/traces/{c.trace_id}").text
+    assert "orchestrator.run" in html
+
+
+def test_traces_detail_rejects_path_injection(tmp_path):
+    app = build_app(_FakeOrch(), _brief_fn, trace_dir=str(tmp_path))
+    assert TestClient(app).get("/traces/..%2F..%2F.env").status_code == 404
+    assert TestClient(app).get("/traces/zzz").status_code == 404
+
+
+def test_trace_id_regex_rejects_traversal_variants():
+    # The regex is the ONLY traversal line of defense (decoded %5C variants
+    # reach the handler on Windows); pin it directly.
+    from agent_radar.web import _TRACE_ID_RE
+    for bad in ["../x", "..\\x", "zzz", "abcd1234_20261228000000", ".."]:
+        assert not _TRACE_ID_RE.fullmatch(bad), bad
+    assert _TRACE_ID_RE.fullmatch("abcd1234-20261228000000")
