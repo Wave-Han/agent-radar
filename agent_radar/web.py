@@ -5,7 +5,7 @@ from html import escape
 
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import HTMLResponse, StreamingResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from agent_radar.agent.tracing import list_traces, load_trace
 from agent_radar.config import ensure_utf8_stdout, load_config
@@ -15,6 +15,10 @@ _TRACE_ID_RE = re.compile(r"[0-9a-f]{8}-\d{14}")
 
 class ChatIn(BaseModel):
     message: str = ""
+    # Client-held conversation history (last ~10 messages); the server-side
+    # ConversationHistory-style budget lives with the caller. Empty for
+    # old-style clients.
+    history: list[dict] = Field(default_factory=list)
 
 
 INDEX_HTML = """<!doctype html>
@@ -50,6 +54,8 @@ button:disabled { cursor: default; opacity: 0.5; }
 const log = document.getElementById("log");
 const msg = document.getElementById("msg");
 const DIM_NAMES = {trend: "技术趋势", jobs: "就业行情", industry: "行业动态", learning: "学习方向", general: "通用"};
+let history = [];      // client-held conversation history ({role, content})
+let curAnswer = "";    // accumulator for this turn's streamed answer
 function add(cls, text) {
   const d = document.createElement("div");
   d.className = "msg " + cls;
@@ -66,8 +72,10 @@ async function send() {
   const sendBtn = document.getElementById("send");
   sendBtn.disabled = true;
   const thinking = add("bot", "AgentRadar: 思考中...");
+  history.push({role: "user", content: text});
+  curAnswer = "";
   try {
-    const r = await fetch("/chat", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({message: text})});
+    const r = await fetch("/chat", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({message: text, history: history.slice(-10)})});
     if (!r.body || !r.body.getReader) {
       const data = await r.json();
       thinking.textContent = "AgentRadar: " + data.content;
@@ -94,12 +102,14 @@ async function send() {
           if (ev.type === "route") {
             thinking.textContent += "\\n[已路由:" + (DIM_NAMES[ev.dim] || ev.dim) + "]\\n";
           } else if (ev.type === "delta") {
+            curAnswer += ev.content;
             thinking.textContent += ev.content;
           } else if (ev.type === "tool") {
             thinking.textContent += "\\n[调用工具:" + ev.name + "]";
           } else if (ev.type === "error") {
             thinking.textContent += "\\n⚠️ " + ev.message;
           } else if (ev.type === "done") {
+            history.push({role: "assistant", content: curAnswer});
             if (ev.trace_id) {
               thinking.insertAdjacentHTML("beforeend", "\\n<a href='/traces/" + ev.trace_id + "' target='_blank'>[trace]</a>");
             }
@@ -185,7 +195,8 @@ def build_app(orchestrator, brief_fn, trace_dir: str = "traces"):
     def chat(chat_in: ChatIn):
         def gen():
             try:
-                for ev in orchestrator.run_stream(chat_in.message):
+                for ev in orchestrator.run_stream(chat_in.message,
+                                                   history=chat_in.history):
                     yield f"data: {json.dumps(ev, ensure_ascii=False)}\n\n"
             except Exception as e:  # noqa: BLE001 - surface as an SSE error event
                 yield f"data: {json.dumps({'type': 'error', 'message': str(e)}, ensure_ascii=False)}\n\n"
