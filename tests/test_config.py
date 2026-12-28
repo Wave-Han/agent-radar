@@ -35,19 +35,29 @@ def test_load_config_reads_env(monkeypatch):
     assert cfg.max_iterations == 8
 
 
+def test_load_config_default_models_are_current_generation(monkeypatch):
+    # Defaults must track the live API lineup (glm-5.x era, V4.1-era
+    # DeepSeek); stale ids silently degrade or fail server-side.
+    monkeypatch.delenv("AGENT_RADAR_MODEL", raising=False)
+    monkeypatch.delenv("AGENT_RADAR_DEEPSEEK_MODEL", raising=False)
+    cfg = load_config(env_file="/does/not/exist")
+    assert cfg.model == "glm-5.3"
+    assert cfg.deepseek_model == "deepseek-flash"
+
+
 def test_load_config_reads_deepseek(monkeypatch):
     monkeypatch.setenv("DEEPSEEK_API_KEY", "ds-key")
-    monkeypatch.setenv("AGENT_RADAR_DEEPSEEK_MODEL", "deepseek-chat")
+    monkeypatch.setenv("AGENT_RADAR_DEEPSEEK_MODEL", "deepseek-v4-pro")
     cfg = load_config(env_file="/does/not/exist")
     assert cfg.deepseek_api_key == "ds-key"
-    assert cfg.deepseek_model == "deepseek-chat"
+    assert cfg.deepseek_model == "deepseek-v4-pro"
 
 
 def test_load_config_deepseek_defaults_to_none(monkeypatch):
     monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
     cfg = load_config(env_file="/does/not/exist")
     assert cfg.deepseek_api_key is None
-    assert cfg.deepseek_model == "deepseek-chat"
+    assert cfg.deepseek_model == "deepseek-flash"
 
 
 def test_load_config_reads_smtp(monkeypatch):

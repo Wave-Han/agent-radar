@@ -35,11 +35,11 @@ def load_config(env_file: str = ".env") -> Config:
     return Config(
         zhipu_api_key=os.environ.get("ZHIPU_API_KEY", ""),
         github_token=os.environ.get("GITHUB_TOKEN") or None,
-        model=os.environ.get("AGENT_RADAR_MODEL", "glm-4"),
+        model=os.environ.get("AGENT_RADAR_MODEL", "glm-5.3"),
         db_path=os.environ.get("AGENT_RADAR_DB_PATH", "agent_radar.db"),
         max_iterations=int(os.environ.get("AGENT_RADAR_MAX_ITERATIONS", "8")),
         deepseek_api_key=os.environ.get("DEEPSEEK_API_KEY") or None,
-        deepseek_model=os.environ.get("AGENT_RADAR_DEEPSEEK_MODEL", "deepseek-chat"),
+        deepseek_model=os.environ.get("AGENT_RADAR_DEEPSEEK_MODEL", "deepseek-flash"),
         route_model=os.environ.get("AGENT_RADAR_ROUTE_MODEL", ""),
         smtp_host=os.environ.get("SMTP_HOST") or None,
         smtp_port=int(os.environ.get("SMTP_PORT", "0") or "0"),

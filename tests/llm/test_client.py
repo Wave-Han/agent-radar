@@ -46,6 +46,12 @@ def test_build_tools_prepends_websearch():
     fn = {"type": "function", "function": {"name": "github_stats"}}
     built = client._build_tools([fn])
     assert built[0]["type"] == "web_search"
+    # Current bigmodel API: search_engine is a required field; without it
+    # the server silently skips search.
+    ws = built[0]["web_search"]
+    assert ws["enable"] is True
+    assert ws["search_engine"] == "search_std"
+    assert ws["search_result"] is True
     assert built[1] == fn
 
 
@@ -79,7 +85,7 @@ def test_deepseek_chat_excludes_websearch_and_parses():
     body = mock_post.call_args.kwargs["json"]
     # DeepSeek must NOT receive a web_search tool
     assert all(t.get("type") != "web_search" for t in body["tools"])
-    assert body["model"] == "deepseek-chat"
+    assert body["model"] == "deepseek-flash"
     assert resp.content == "hi"
     assert resp.tool_calls == [
         ToolCall(id="1", name="github_stats", arguments={"repo": "x/y"}),

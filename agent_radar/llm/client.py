@@ -42,7 +42,7 @@ def _parse_tool_calls(raw_tool_calls) -> list[ToolCall]:
 class ZhipuChatClient:
     """Zhipu GLM client: function calling + built-in web search."""
 
-    def __init__(self, api_key: str, model: str = "glm-4",
+    def __init__(self, api_key: str, model: str = "glm-5.3",
                  enable_websearch: bool = True):
         from zhipuai import ZhipuAI  # lazy import so tests can stub it
         self._client = ZhipuAI(api_key=api_key)
@@ -52,9 +52,15 @@ class ZhipuChatClient:
     def _build_tools(self, function_tools: list[dict]) -> list[dict]:
         tools: list[dict] = []
         if self._enable_websearch:
+            # Current bigmodel schema: search_engine is REQUIRED — without
+            # it the server silently skips search (verified via live eval).
             tools.append({
                 "type": "web_search",
-                "web_search": {"enable": True, "search_result": True},
+                "web_search": {
+                    "enable": True,
+                    "search_engine": "search_std",
+                    "search_result": True,
+                },
             })
         tools.extend(function_tools)
         return tools
@@ -148,7 +154,7 @@ class DeepSeekChatClient:
 
     BASE_URL = "https://api.deepseek.com"
 
-    def __init__(self, api_key: str, model: str = "deepseek-chat"):
+    def __init__(self, api_key: str, model: str = "deepseek-flash"):
         self._api_key = api_key
         self._model = model
 
