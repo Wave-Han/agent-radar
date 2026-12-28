@@ -23,12 +23,16 @@ def test_compacts_on_pair_overflow_with_summary():
     assert h.stats()["compactions"] == 1
 
 
-def test_compacts_on_char_overflow_even_with_single_pair():
+def test_compacts_on_char_overflow_dropping_oldest():
+    # Char budget with multiple pairs: oldest dropped into the summary,
+    # latest pair kept verbatim (floor of 1 in the char path).
     h = ConversationHistory(max_pairs=100, keep_pairs=1, max_chars=50,
                            summarizer=None)
-    h.append_turn("x" * 40, "y" * 40)   # single pair already over budget
+    h.append_turn("short", "ok")          # 8 chars — under budget alone
+    h.append_turn("x" * 40, "y" * 40)     # view now 88 > 50 → compact
     msgs = h.messages()
-    assert "[历史摘要]" in msgs[0]["content"]
+    assert msgs[0]["content"].startswith("[历史摘要]")
+    assert [m["content"] for m in msgs[1:]] == ["x" * 40, "y" * 40]
 
 
 def test_summarizer_failure_degrades_mechanically():
@@ -63,3 +67,17 @@ def test_stats_counts_current_view():
     h.append_turn("ab", "cd")
     assert h.stats()["pairs"] == 1
     assert h.stats()["chars"] == 4  # current-view chars, not lifetime total
+
+
+def test_single_huge_pair_is_kept_verbatim():
+    # Char-budget floor: a single oversized pair must stay verbatim
+    # (never summarized away) — the latest exchange is the most relevant
+    # context for "接着刚才说". Overshoot is bounded by one turn.
+    h = ConversationHistory(max_pairs=100, keep_pairs=1, max_chars=50,
+                           summarizer=None)
+    h.append_turn("x" * 40, "y" * 40)
+    assert h.messages() == [
+        {"role": "user", "content": "x" * 40},
+        {"role": "assistant", "content": "y" * 40},
+    ]
+    assert h.stats()["compactions"] == 0

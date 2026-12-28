@@ -144,3 +144,55 @@ def test_build_summarizer_none_without_key():
 
     cfg = Config(zhipu_api_key="", github_token=None, model="m", db_path="x")
     assert _build_summarizer(cfg) is None
+
+
+def test_run_repl_turn_threads_history_and_notifies_compaction(capsys):
+    # End-to-end REPL round: round N+1's orchestrator call must receive
+    # round N's user/assistant pair; compaction must print a notice.
+    from agent_radar.agent.conversation import ConversationHistory
+    from agent_radar.agent.loop import Answer
+    from agent_radar.cli import run_repl_turn
+
+    received = []
+
+    class _FakeLoop:
+        def run(self, user, history=None):
+            received.append(history)
+            return Answer(content=f"答:{user}")
+
+    history = ConversationHistory(max_pairs=2, keep_pairs=1,
+                                 max_chars=10_000, summarizer=None)
+    run_repl_turn(_FakeLoop(), history, "q1")
+    run_repl_turn(_FakeLoop(), history, "q2")
+    # round 2 received round 1's pair — the continuity contract
+    assert received[1] == [{"role": "user", "content": "q1"},
+                             {"role": "assistant", "content": "答:q1"}]
+    run_repl_turn(_FakeLoop(), history, "q3")  # pushes past max_pairs=2
+    assert "上下文已压缩" in capsys.readouterr().out
+
+
+def test_summarizer_prompt_gets_tail_not_head(monkeypatch):
+    # Compaction must summarize the NEWEST dropped turns (tail), not the
+    # oldest ones — [:3000] keeps the oldest and loses what matters.
+    import agent_radar.cli as cli_mod
+    from agent_radar.config import Config
+    from agent_radar.llm.client import ChatResponse
+
+    seen = {}
+
+    class _FakeClient:
+        def __init__(self, key, model="m"):
+            seen["model"] = model
+
+        def chat(self, messages, tools):
+            seen["prompt"] = messages[0]["content"]
+            return ChatResponse(content="摘要")
+
+    monkeypatch.setattr(cli_mod, "ZhipuChatClient", _FakeClient)
+    cfg = Config(zhipu_api_key="k", github_token=None, model="glm-5.3",
+                 db_path="x.db", route_model="glm-5.3-flash")
+    summarize = cli_mod._build_summarizer(cfg)
+    assert summarize("HEAD" + "x" * 4000 + "TAIL") == "摘要"
+    assert seen["model"] == "glm-5.3-flash"          # cheap route tier
+    assert seen["prompt"].endswith("TAIL")           # tail, not head
+    assert "HEAD" not in seen["prompt"]

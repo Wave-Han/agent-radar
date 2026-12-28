@@ -100,13 +100,33 @@ def _build_summarizer(config: Config):
                              model=config.route_model or config.model)
 
     def summarize(text: str) -> str:
+        # Feed the TAIL: the newest compacted-away turns matter most for
+        # "接着刚才说" — a head slice keeps the oldest and loses them.
         resp = client.chat(
-            messages=[{"role": "user", "content": _SUMMARIZE_PROMPT + text[:3000]}],
+            messages=[{"role": "user",
+                       "content": _SUMMARIZE_PROMPT + text[-3000:]}],
             tools=[],
         )
         return resp.content or ""
 
     return summarize
+
+
+def run_repl_turn(loop, history, user: str):
+    """One conversational REPL turn: run with the history view, print the
+    answer + summary line, and thread the pair into history (compaction
+    notice included). Returns Answer or None on failure."""
+    ans = run_turn(loop, user, history=history.messages())
+    if ans is None:
+        return None
+    print(f"\nAgentRadar: {ans.content}")
+    print_answer_summary(ans)
+    # Thread this turn into the conversation; compaction is budget-aware.
+    before = history.stats()["compactions"]
+    history.append_turn(user, ans.content)
+    if history.stats()["compactions"] > before:
+        print("(上下文已压缩:早期轮合并为摘要,近期轮保留原文)")
+    return ans
 
 
 def run_turn(loop, user: str, history=None):
@@ -172,16 +192,9 @@ def main(config: Config | None = None) -> None:
                 print(f"⚠️ 并行分析失败: {e}")
             print()
             continue
-        ans = run_turn(loop, user, history=history.messages())
+        ans = run_repl_turn(loop, history, user)
         if ans is None:
             continue
-        print(f"\nAgentRadar: {ans.content}")
-        print_answer_summary(ans)
-        # Thread this turn into the conversation; compaction is budget-aware.
-        before = history.stats()["compactions"]
-        history.append_turn(user, ans.content)
-        if history.stats()["compactions"] > before:
-            print("(上下文已压缩:早期轮合并为摘要,近期轮保留原文)")
         print()
 
 

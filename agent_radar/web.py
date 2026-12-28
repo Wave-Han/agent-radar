@@ -72,10 +72,14 @@ async function send() {
   const sendBtn = document.getElementById("send");
   sendBtn.disabled = true;
   const thinking = add("bot", "AgentRadar: 思考中...");
-  history.push({role: "user", content: text});
   curAnswer = "";
+  // Snapshot the history view FIRST: the current user message goes to
+  // the model via the "message" field — pushing it before slicing made
+  // every round send the message twice.
+  const payload = {message: text, history: history.slice(-10)};
+  history.push({role: "user", content: text});
   try {
-    const r = await fetch("/chat", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({message: text, history: history.slice(-10)})});
+    const r = await fetch("/chat", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(payload)});
     if (!r.body || !r.body.getReader) {
       const data = await r.json();
       thinking.textContent = "AgentRadar: " + data.content;
@@ -107,9 +111,14 @@ async function send() {
           } else if (ev.type === "tool") {
             thinking.textContent += "\\n[调用工具:" + ev.name + "]";
           } else if (ev.type === "error") {
+            // Keep pairs aligned even on failed turns: the partial answer
+            // (or a placeholder) becomes the assistant reply.
+            history.push({role: "assistant", content: curAnswer || "(本轮失败)"});
+            curAnswer = "";
             thinking.textContent += "\\n⚠️ " + ev.message;
           } else if (ev.type === "done") {
             history.push({role: "assistant", content: curAnswer});
+            curAnswer = "";
             if (ev.trace_id) {
               thinking.insertAdjacentHTML("beforeend", "\\n<a href='/traces/" + ev.trace_id + "' target='_blank'>[trace]</a>");
             }
@@ -119,6 +128,7 @@ async function send() {
       }
     }
   } catch (e) {
+    history.pop();  // roll back the unanswered user message
     thinking.textContent += "\\n请求失败,请重试。(" + e + ")";
   } finally {
     sendBtn.disabled = false;

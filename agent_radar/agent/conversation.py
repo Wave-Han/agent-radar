@@ -62,9 +62,14 @@ class ConversationHistory:
         # Pair budget first: keep only the newest keep_pairs verbatim.
         while len(self._kept) > self._keep_pairs:
             self._dropped.append(self._kept.pop(0))
-        # Char budget: keep dropping the oldest while still over budget.
-        while self._kept and self._over_budget():
+        # Char budget: drop the oldest while still over budget, but keep
+        # at least the latest pair verbatim (floor of 1) — the most recent
+        # exchange is the context "接着刚才说" needs; overshoot is bounded
+        # by one turn. Nothing dropped -> no summary, keep it verbatim.
+        while len(self._kept) > 1 and self._over_budget():
             self._dropped.append(self._kept.pop(0))
+        if not self._dropped:
+            return
         self._summary_msg = self._build_summary_msg()
         self._compactions += 1
 
