@@ -275,6 +275,9 @@ def test_run_writes_partial_trace_on_exception(tmp_path):
         orch.run("问题")
     files = list(tmp_path.glob("*.jsonl"))
     assert len(files) == 1  # finally wrote the partial trace
+    partial = load_trace(str(tmp_path), files[0].stem)
+    kinds = [e["event"] for e in partial["events"]]
+    assert "run.start" in kinds  # events collected before the crash survived
 
 
 def test_trace_dir_none_disables_tracing(tmp_path):
@@ -283,3 +286,27 @@ def test_trace_dir_none_disables_tracing(tmp_path):
     ans = orch.run("问题")
     assert ans.trace_id is None
     assert not list(tmp_path.glob("*.jsonl"))
+
+
+def test_run_parallel_traced_writes_expert_branches(tmp_path):
+    client = _ParallelMockClient()
+    orch = Orchestrator(client, _full_registry(), trace_dir=str(tmp_path))
+    ans = orch.run_parallel("问题", ["trend", "jobs"])
+    assert ans.trace_id is not None
+    trace = load_trace(str(tmp_path), ans.trace_id)
+    names = sorted(e["name"] for e in trace["events"]
+                   if e["event"] == "expert.start")
+    assert names == ["expert:jobs", "expert:trend"]
+    done = next(e for e in trace["events"] if e["event"] == "run.done")
+    assert done["data"]["dims"] == ["trend", "jobs"]
+
+
+def test_run_stream_done_event_carries_trace_id(tmp_path):
+    orch = Orchestrator(_StreamRouteClient("jobs"), _full_registry(),
+                        trace_dir=str(tmp_path))
+    events = list(orch.run_stream("AI agent 就业?"))
+    assert events[-1]["trace_id"] is not None
+    trace = load_trace(str(tmp_path), events[-1]["trace_id"])
+    assert trace is not None
+    kinds = [e["event"] for e in trace["events"]]
+    assert "run.start" in kinds and "route.done" in kinds

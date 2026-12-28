@@ -64,6 +64,17 @@ class Orchestrator:
             collector.emit(event, span_id, parent_id or run_span, name, data)
         return bound
 
+    def _build_expert(self, dim: str, on_event) -> AgentLoop:
+        """Construct the dimension expert; single source (no traced/untraced copies)."""
+        return AgentLoop(
+            self._client,
+            self._registry.subset(EXPERT_TOOLS[dim]),
+            max_iterations=self._max,
+            system_prompt=EXPERT_PROMPTS[dim],
+            on_event=on_event,
+            trace_name=f"expert:{dim}",
+        )
+
     def _route_traced(self, user_message: str, collector, run_span: str) -> str:
         started = time.perf_counter()
         dim = self.route(user_message)
@@ -91,67 +102,47 @@ class Orchestrator:
 
     def run(self, user_message: str, history: list[dict] | None = None) -> Answer:
         collector, run_span = self._start_trace(user_message)
-        if collector is None:
-            dim = self.route(user_message)
-            expert = AgentLoop(
-                self._client,
-                self._registry.subset(EXPERT_TOOLS[dim]),
-                max_iterations=self._max,
-                system_prompt=EXPERT_PROMPTS[dim],
-            )
-            return expert.run(user_message, history=history)
+        on_event = (None if collector is None
+                    else self._bind_emit(collector, run_span))
         try:
-            dim = self._route_traced(user_message, collector, run_span)
-            expert = AgentLoop(
-                self._client,
-                self._registry.subset(EXPERT_TOOLS[dim]),
-                max_iterations=self._max,
-                system_prompt=EXPERT_PROMPTS[dim],
-                on_event=self._bind_emit(collector, run_span),
-                trace_name=f"expert:{dim}",
-            )
+            if collector is None:
+                dim = self.route(user_message)
+            else:
+                dim = self._route_traced(user_message, collector, run_span)
+            expert = self._build_expert(dim, on_event)
             ans = expert.run(user_message, history=history)
-            ans.trace_id = collector.trace_id
-            collector.emit("run.done", run_span, "", "orchestrator.run",
-                           {"content_len": len(ans.content),
-                            "total_tokens": ans.total_tokens})
+            if collector is not None:
+                ans.trace_id = collector.trace_id
+                collector.emit("run.done", run_span, "", "orchestrator.run",
+                               {"content_len": len(ans.content),
+                                "total_tokens": ans.total_tokens})
             return ans
         finally:
-            collector.finish()
+            if collector is not None:
+                collector.finish()
 
     def run_stream(self, user_message: str, history: list[dict] | None = None):
         """Streaming variant of run(): route event, then the expert's events."""
         collector, run_span = self._start_trace(user_message)
-        if collector is None:
-            dim = self.route(user_message)
-            yield {"type": "route", "dim": dim}
-            expert = AgentLoop(
-                self._client,
-                self._registry.subset(EXPERT_TOOLS[dim]),
-                max_iterations=self._max,
-                system_prompt=EXPERT_PROMPTS[dim],
-            )
-            yield from expert.run_stream(user_message, history=history)
-            return
+        on_event = (None if collector is None
+                    else self._bind_emit(collector, run_span))
         try:
-            dim = self._route_traced(user_message, collector, run_span)
+            if collector is None:
+                dim = self.route(user_message)
+            else:
+                dim = self._route_traced(user_message, collector, run_span)
             yield {"type": "route", "dim": dim}
-            expert = AgentLoop(
-                self._client,
-                self._registry.subset(EXPERT_TOOLS[dim]),
-                max_iterations=self._max,
-                system_prompt=EXPERT_PROMPTS[dim],
-                on_event=self._bind_emit(collector, run_span),
-                trace_name=f"expert:{dim}",
-            )
+            expert = self._build_expert(dim, on_event)
             for event in expert.run_stream(user_message, history=history):
-                if event["type"] == "done":
+                if event["type"] == "done" and collector is not None:
                     event["trace_id"] = collector.trace_id
                 yield event
-            collector.emit("run.done", run_span, "", "orchestrator.run",
-                           {"content_len": 0, "total_tokens": 0})
+            if collector is not None:
+                collector.emit("run.done", run_span, "", "orchestrator.run",
+                               {"content_len": 0, "total_tokens": 0})
         finally:
-            collector.finish()
+            if collector is not None:
+                collector.finish()
 
     def run_parallel(self, question: str, dims: list[str],
                      history: list[dict] | None = None) -> Answer:
@@ -159,54 +150,30 @@ class Orchestrator:
         from concurrent.futures import ThreadPoolExecutor
 
         collector, run_span = self._start_trace(question)
-        if collector is None:
-            return self._run_parallel_untraced(question, dims, history)
-        try:
-            def run_expert(dim: str) -> dict:
-                expert = AgentLoop(
-                    self._client, self._registry.subset(EXPERT_TOOLS[dim]),
-                    max_iterations=self._max,
-                    system_prompt=EXPERT_PROMPTS[dim],
-                    on_event=self._bind_emit(collector, run_span),
-                    trace_name=f"expert:{dim}",
-                )
-                return {"dim": dim, "answer": expert.run(question, history=history)}
+        on_event = (None if collector is None
+                    else self._bind_emit(collector, run_span))
 
+        def run_expert(dim: str) -> dict:
+            expert = self._build_expert(dim, on_event)
+            return {"dim": dim, "answer": expert.run(question, history=history)}
+
+        try:
             with ThreadPoolExecutor(max_workers=len(dims)) as executor:
                 results = list(executor.map(run_expert, dims))
-
             synthesized = self._synthesize(question, results)
             all_tools = [t for r in results for t in r["answer"].tools_used]
             all_tokens = sum(r["answer"].total_tokens for r in results)
-            collector.emit("run.done", run_span, "", "orchestrator.run",
-                           {"content_len": len(synthesized),
-                            "total_tokens": all_tokens,
-                            "dims": dims})
+            if collector is not None:
+                collector.emit("run.done", run_span, "", "orchestrator.run",
+                               {"content_len": len(synthesized),
+                                "total_tokens": all_tokens,
+                                "dims": dims})
             return Answer(content=synthesized, tools_used=all_tools,
                           total_tokens=all_tokens,
-                          trace_id=collector.trace_id)
+                          trace_id=collector.trace_id if collector else None)
         finally:
-            collector.finish()
-
-    def _run_parallel_untraced(self, question, dims, history) -> Answer:
-        """Original parallel path, kept for trace_dir=None."""
-        from concurrent.futures import ThreadPoolExecutor
-
-        def run_expert(dim: str) -> dict:
-            expert = AgentLoop(
-                self._client, self._registry.subset(EXPERT_TOOLS[dim]),
-                max_iterations=self._max,
-                system_prompt=EXPERT_PROMPTS[dim],
-            )
-            return {"dim": dim, "answer": expert.run(question, history=history)}
-
-        with ThreadPoolExecutor(max_workers=len(dims)) as executor:
-            results = list(executor.map(run_expert, dims))
-        synthesized = self._synthesize(question, results)
-        all_tools = [t for r in results for t in r["answer"].tools_used]
-        all_tokens = sum(r["answer"].total_tokens for r in results)
-        return Answer(content=synthesized, tools_used=all_tools,
-                      total_tokens=all_tokens)
+            if collector is not None:
+                collector.finish()
 
     def _synthesize(self, question: str, results: list[dict]) -> str:
         """Combine multiple expert answers into one coherent response."""

@@ -58,3 +58,28 @@ def test_list_and_load_scan_directory(tmp_path):
     assert len(traces) == 3
     loaded = load_trace(str(tmp_path), traces[0]["trace_id"])
     assert loaded["trace_id"] == traces[0]["trace_id"]
+
+def test_emit_clips_nested_dict_and_list_strings(tmp_path):
+    # tool.call sends {"args": {...}} — nested user content must be
+    # clipped too, not just top-level values.
+    c = TraceCollector(trace_dir=str(tmp_path))
+    c.emit("tool.call", new_span_id(), "", "write_memory",
+           {"args": {"content": "x" * 5000}, "tags": ["y" * 5000]})
+    trace = c.finish()
+    data = trace["events"][0]["data"]
+    assert len(data["args"]["content"]) <= 200
+    assert len(data["tags"][0]) <= 200
+
+
+def test_finish_swallows_write_errors_and_returns_trace(tmp_path, capsys):
+    # Tracing must never break the product path: a full disk or an
+    # unwritable trace dir degrades to a stderr warning, not an
+    # exception that replaces the answer.
+    from unittest.mock import patch
+
+    c = TraceCollector(trace_dir=str(tmp_path))
+    c.emit("run.start", new_span_id(), "", "run", {})
+    with patch("pathlib.Path.write_text", side_effect=OSError("disk full")):
+        trace = c.finish()  # must not raise
+    assert len(trace["events"]) == 1
+    assert "disk full" in capsys.readouterr().err

@@ -112,3 +112,12 @@ def test_traces_detail_rejects_path_injection(tmp_path):
     app = build_app(_FakeOrch(), _brief_fn, trace_dir=str(tmp_path))
     assert TestClient(app).get("/traces/..%2F..%2F.env").status_code == 404
     assert TestClient(app).get("/traces/zzz").status_code == 404
+
+
+def test_trace_id_regex_rejects_traversal_variants():
+    # The regex is the ONLY traversal line of defense (decoded %5C variants
+    # reach the handler on Windows); pin it directly.
+    from agent_radar.web import _TRACE_ID_RE
+    for bad in ["../x", "..\\x", "zzz", "abcd1234_20261228000000", ".."]:
+        assert not _TRACE_ID_RE.fullmatch(bad), bad
+    assert _TRACE_ID_RE.fullmatch("abcd1234-20261228000000")

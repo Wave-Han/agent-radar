@@ -6,6 +6,7 @@ trace as a single-line JSON file. String values in event data are clipped
 to MAX_DATA_VALUE_CHARS so oversized / sensitive payloads never hit disk.
 """
 import json
+import sys
 import threading
 import time
 import uuid
@@ -20,10 +21,16 @@ def new_span_id() -> str:
 
 
 def _clip(value):
-    """Clip strings in event data to MAX_DATA_VALUE_CHARS (privacy + size)."""
-    if isinstance(value, str) and len(value) > MAX_DATA_VALUE_CHARS:
-        # Ellipsis counts inside the limit: stored value is exactly 200.
-        return value[:MAX_DATA_VALUE_CHARS - 1] + "…"
+    """Recursively clip strings in event data (dicts/lists included)."""
+    if isinstance(value, str):
+        if len(value) > MAX_DATA_VALUE_CHARS:
+            # Ellipsis counts inside the limit: stored value is exactly 200.
+            return value[:MAX_DATA_VALUE_CHARS - 1] + "…"
+        return value
+    if isinstance(value, dict):
+        return {k: _clip(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_clip(v) for v in value]
     return value
 
 
@@ -49,13 +56,16 @@ class TraceCollector:
             "span_id": span_id,
             "parent_id": parent_id,
             "name": name,
-            "data": {k: _clip(v) for k, v in (data or {}).items()},
+            "data": _clip(data or {}),
         }
         with self._lock:
             self.events.append(entry)
 
     def finish(self, extra: dict | None = None) -> dict:
-        """Write the whole trace as a single-line JSON file; return it."""
+        """Write the whole trace as a single-line JSON file; return it.
+
+        Persistence failures (read-only dir, disk full) degrade to a
+        stderr warning: tracing must never break the product path."""
         duration_ms = round((time.time() - self._started) * 1000)
         trace = {
             "trace_id": self.trace_id,
@@ -66,12 +76,16 @@ class TraceCollector:
             **(extra or {}),
         }
         with self._lock:
-            self._dir.mkdir(parents=True, exist_ok=True)
-            path = self._dir / f"{self.trace_id}.jsonl"
-            path.write_text(
-                json.dumps(trace, ensure_ascii=False) + "\n",
-                encoding="utf-8",
-            )
+            try:
+                self._dir.mkdir(parents=True, exist_ok=True)
+                path = self._dir / f"{self.trace_id}.jsonl"
+                path.write_text(
+                    json.dumps(trace, ensure_ascii=False) + "\n",
+                    encoding="utf-8",
+                )
+            except OSError as e:  # noqa: BLE001 - observability degrades, never breaks
+                print(f"[trace] write failed for {self.trace_id}: {e}",
+                      file=sys.stderr)
         return trace
 
 
