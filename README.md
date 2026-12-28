@@ -50,8 +50,8 @@ python -m agent_radar.web
 
 ## 模型与容错(可选)
 
-- 默认用**智谱 GLM**(内置联网 `web_search`,推荐)。
-- 在 `.env` 配置 `DEEPSEEK_API_KEY` 后,GLM 调用失败(429 / 余额 / 网络)会**自动切换 DeepSeek** 兜底,会话内继续;DeepSeek 无联网搜索(降级),但工具仍可用。
+- 默认用**智谱 GLM-5.3**(专家)/ **GLM-5.3-Flash**(路由分层),实时搜索以 `web_search` 函数工具形式提供(智谱独立搜索 API)。
+- 在 `.env` 配置 `DEEPSEEK_API_KEY` 后,GLM 调用失败(429 / 余额 / 网络)会**自动切换 DeepSeek** 兜底,会话内继续;`web_search` 等全部工具在兜底下依然可用。
 
 ## 测试
 

@@ -22,6 +22,9 @@
 | 13 | 加固 | 注入防护声明 + tokens 可见化 | 声明隔离、usage 链路、防呆设计 | 104 |
 | 14 | EDD 收官 | eval 实跑 → GBK 崩溃修复 → 100% | Windows GBK 坑、fallback 真实验证、EDD 完整闭环 | 105 |
 | 17 | 工具子集 | 每专家只注册相关工具(EXPERT_TOOLS + registry.subset) | prompt/注册表强一致测试、schema 6→2/3 省 token、fail-fast 防呆 | 130 |
+| 18 | 模型世代升级 | glm-5.3/deepseek-flash + web_search 工具化(独立搜索 API) | 服务端丢弃混合 web_search 插件(实测)、loop content 累积、fake 协议形状=真实类、静默吞异常的代价 | 146 |
+
+**第 18 轮质量 eval 轨迹(EDD 实战)**:47.1% → 76.5% → 100%(搜索全灭,降级撑分)→ 94.1% → **100%(实时数据)**。教训:①通过率合格 ≠ 能力合格(judge 给诚实降级打满分);②fake 与真实类协议形状不一致 = 集成缺口(lambda 全绿、client 对象全灭);③两层吞异常把接线错误伪装成"瞬时故障",误导诊断两轮——可观测性优先。
 
 ## 二、知识体系(五大板块)
 
