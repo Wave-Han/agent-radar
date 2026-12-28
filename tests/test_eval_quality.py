@@ -98,3 +98,39 @@ def test_main_persists_quality_eval(tmp_path, monkeypatch):
     assert saved["kind"] == "quality"
     assert saved["passed_threshold"] is True  # 1.0 >= 0.7
     assert saved["cases"][0]["question"] == "q1"
+
+
+def test_main_derives_case_level_passed_for_diff():
+    # Quality summaries carry verdicts inside judge.passed/judge.total;
+    # main must normalize to a case-level "passed" before saving so
+    # eval_report diff/show can flag regressions (review finding:
+    # they were structurally blind for quality records).
+    import pytest
+
+    import agent_radar.eval_quality as eq_mod
+    from agent_radar.config import Config
+
+    fake_summary = {
+        "cases": [{"question": "q1", "tools_used": [], "total_tokens": 0,
+                   "answer_preview": "答案",
+                   "judge": {"passed": 1, "total": 2,
+                             "results": [True, False]}}],
+        "total_criteria": 2, "passed_criteria": 1, "accuracy": 0.5,
+    }
+    captured = {}
+
+    def _capture_save(kind, summary, models, thresholds, results_dir):
+        captured.update(summary)
+        return "quality-fake-id"
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(eq_mod, "run_quality_evals",
+                   lambda orch, client, cases=None: fake_summary)
+        mp.setattr("agent_radar.config.load_config",
+                   lambda *a, **k: Config(zhipu_api_key="k",
+                                          github_token=None,
+                                          model="glm-5.3", db_path="x.db"))
+        mp.setattr("agent_radar.cli.build_client", lambda cfg: object())
+        mp.setattr("agent_radar.eval_store.save_eval", _capture_save)
+        eq_mod.main()
+    assert captured["cases"][0]["passed"] is False  # 1/2 derived

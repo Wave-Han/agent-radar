@@ -51,3 +51,37 @@ def test_list_prints_ids(tmp_path, capsys, monkeypatch):
     _seed(tmp_path, 0.9)
     main(["list"])
     assert "route-" in capsys.readouterr().out
+
+
+def test_diff_detects_quality_kind_regression(tmp_path, capsys, monkeypatch):
+    # Pin the quality path end-to-end: records as main stores them carry a
+    # derived case-level "passed"; diff must flag its regressions.
+    monkeypatch.setenv("AGENT_RADAR_EVAL_RESULTS_DIR", str(tmp_path))
+    _seed(tmp_path, 1.0, kind="quality", cases=[
+        {"question": "q1", "passed": True,
+         "judge": {"passed": 2, "total": 2}}])
+    _seed(tmp_path, 0.5, kind="quality", cases=[
+        {"question": "q1", "passed": False,
+         "judge": {"passed": 1, "total": 2}}])
+    main(["diff"])
+    out = capsys.readouterr().out
+    assert "PASS→FAIL" in out and "q1" in out
+
+
+def test_diff_survives_gbk_redirected_stdout(tmp_path, monkeypatch):
+    # Round-14 bug class: the ⚠️ / → characters must not UnicodeEncodeError
+    # when stdout is GBK (Windows `python -m ... > file` / `| tee`).
+    import io
+    import sys
+
+    monkeypatch.setenv("AGENT_RADAR_EVAL_RESULTS_DIR", str(tmp_path))
+    _seed(tmp_path, 0.5, cases=[{"question": "q1", "passed": True}])
+    _seed(tmp_path, 0.0, cases=[{"question": "q1", "passed": False}])
+    fake = io.TextIOWrapper(io.BytesIO(), encoding="gbk")
+    old = sys.stdout
+    sys.stdout = fake
+    try:
+        main(["diff"])  # must not raise
+    finally:
+        sys.stdout = old
+        fake.close()

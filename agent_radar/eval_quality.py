@@ -172,6 +172,13 @@ def main(limit=None) -> None:
     print(f"质量评估:共 {len(cases)} 题(每题完整跑 agent + 1 次 judge,可能需要几分钟)...\n")
     summary = run_quality_evals(orchestrator, client, cases)
     print_quality_report(summary)
+    # Normalize judge verdicts to a case-level "passed" so the archived
+    # record is diffable/showable by eval_report (review finding: quality
+    # records without it made diff/show structurally blind).
+    for case in summary["cases"]:
+        judge = case.get("judge", {})
+        case.setdefault("passed",
+                        judge.get("passed", 0) == judge.get("total", 0))
     # Archive the run so regressions stay diffable (see eval_report).
     results_dir = os.environ.get("AGENT_RADAR_EVAL_RESULTS_DIR",
                                  EVAL_RESULTS_DIR)

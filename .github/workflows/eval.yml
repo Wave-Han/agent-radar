@@ -17,11 +17,18 @@ jobs:
         run: python -m agent_radar.eval_quality
         env:
           ZHIPU_API_KEY: ${{ secrets.ZHIPU_API_KEY }}
+          # Map the auto-provided GITHUB_TOKEN into env: config reads
+          # os.environ, not the Actions context — without this mapping
+          # github_stats falls back to anonymous rate limits.
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - name: diff vs previous run
         run: python -m agent_radar.eval_report diff
       - name: gate (threshold check — red = failure)
         run: python -m agent_radar.eval_report gate
       - uses: actions/upload-artifact@v4
+        # Upload even on red flags — that is exactly when the results
+        # are needed for post-mortem (default if: success() would skip).
+        if: always()
         with:
           name: eval-results
           path: eval_results/

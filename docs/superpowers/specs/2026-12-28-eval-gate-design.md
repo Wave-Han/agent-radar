@@ -64,7 +64,7 @@
 - `evals.py` 的 `run_evals`/`print_report` 签名不动(纯逻辑已被单测覆盖,落盘只发生在 main)
 - 落盘含完整 per-case(路由题全量;质量题含 answer_preview,已是 200 字截断)
 - diff 按 question 文本对齐(两套 eval 的 case 集是固定的;题面变了即视为"新增/移除"而非误配)
-- CI 需要 `ZHIPU_API_KEY` 配为 Actions secret(GITHUB_TOKEN 自动提供,github_stats 可用)
+- CI 需要 `ZHIPU_API_KEY` 配为 Actions secret;`GITHUB_TOKEN` 虽由 Actions 自动供给 context,但需在步骤 env 里**显式映射**成环境变量(config 读的是 `os.environ`,不是 Actions context)——不映射则 github_stats 匿名限流,CI 分数与本地不可比
 
 ## 6. 测试
 

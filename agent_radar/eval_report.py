@@ -101,6 +101,9 @@ def cmd_gate() -> None:
 
 def main(argv: list[str] | None = None) -> None:
     """Entry: list (default) / show <id> / diff [a b] / gate."""
+    # Round-14 bug class: ⚠️/→ crash under GBK redirection on Windows.
+    from agent_radar.config import ensure_utf8_stdout
+    ensure_utf8_stdout()
     argv = list(sys.argv[1:]) if argv is None else list(argv)
     cmd = argv[0] if argv else "list"
     if cmd == "list":
