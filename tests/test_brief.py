@@ -75,3 +75,16 @@ def test_is_smtp_configured():
     empty = Config(zhipu_api_key="x", github_token=None, model="m", db_path="d")
     assert _is_smtp_configured(full) is True
     assert _is_smtp_configured(empty) is False
+
+
+def test_generate_brief_traces_each_expert(tmp_path):
+    from agent_radar.agent.tracing import load_trace
+
+    client = _SectionClient()
+    brief = generate_brief(client, _full_registry(), trace_dir=str(tmp_path))
+    assert "就业段" in brief
+    files = sorted(tmp_path.glob("*.jsonl"))
+    assert len(files) == 1
+    trace = load_trace(str(tmp_path), files[0].stem)
+    names = [e["name"] for e in trace["events"] if e["event"] == "expert.start"]
+    assert names == ["expert:trend", "expert:jobs", "expert:industry"]

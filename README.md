@@ -1,7 +1,7 @@
 # AgentRadar
 
 ![CI](https://github.com/Wave-Han/agent-radar/actions/workflows/ci.yml/badge.svg)
-![Tests](https://img.shields.io/badge/tests-143%20passed-brightgreen)
+![Tests](https://img.shields.io/badge/tests-161%20passed-brightgreen)
 ![Python](https://img.shields.io/badge/python-3.11%2B-blue)
 
 对话式 AI agent:实时追踪 AI agent 领域的**行情与趋势**(技术生态 / 就业 / 行业动态),并基于你的个人画像给出**强个性化学习方向**建议。
@@ -46,7 +46,7 @@ python -m agent_radar.cli
 ```bash
 python -m agent_radar.web
 ```
-浏览器打开 http://127.0.0.1:8000 — 网页聊天 + 一键「生成周报」(配置同 `.env`)。
+浏览器打开 http://127.0.0.1:8000 — 网页聊天 + 一键「生成周报」,回答旁附 trace 链接,`/traces` 可浏览每次运行的完整事件树(路由→专家→工具调用,含耗时/token)(配置同 `.env`)。
 
 ## 模型与容错(可选)
 

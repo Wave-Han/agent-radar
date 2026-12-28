@@ -1,6 +1,7 @@
 """Generate a trend+jobs+industry brief and (optionally) email it."""
 from agent_radar.agent.experts import EXPERT_PROMPTS, EXPERT_TOOLS
 from agent_radar.agent.loop import AgentLoop, Answer
+from agent_radar.agent.tracing import TraceCollector, new_span_id
 from agent_radar.config import Config, ensure_utf8_stdout, load_config
 from agent_radar.notify import send_email
 
@@ -12,18 +13,35 @@ _BRIEF_QUESTION = (
 )
 
 
-def generate_brief(client, registry, max_iterations: int = 8) -> str:
+def generate_brief(client, registry, max_iterations: int = 8,
+                   trace_dir: str | None = None) -> str:
     """Run trend/jobs/industry experts and assemble a combined brief."""
+    collector = None
+    run_span = ""
+    if trace_dir:
+        collector = TraceCollector(trace_dir=trace_dir, name="brief")
+        run_span = new_span_id()
+        collector.emit("run.start", run_span, "", "brief", {})
+
+    def bind(event, span_id, parent_id, name, data):
+        collector.emit(event, span_id, parent_id or run_span, name, data)
+
     sections = []
-    for dim, title in REPORT_DIMS:
-        expert = AgentLoop(
-            client,
-            registry.subset(EXPERT_TOOLS[dim]),
-            max_iterations=max_iterations,
-            system_prompt=EXPERT_PROMPTS[dim],
-        )
-        ans: Answer = expert.run(_BRIEF_QUESTION.format(title=title))
-        sections.append(f"## {title}\n\n{ans.content}")
+    try:
+        for dim, title in REPORT_DIMS:
+            expert = AgentLoop(
+                client,
+                registry.subset(EXPERT_TOOLS[dim]),
+                max_iterations=max_iterations,
+                system_prompt=EXPERT_PROMPTS[dim],
+                on_event=bind if collector else None,
+                trace_name=f"expert:{dim}",
+            )
+            ans: Answer = expert.run(_BRIEF_QUESTION.format(title=title))
+            sections.append(f"## {title}\n\n{ans.content}")
+    finally:
+        if collector:
+            collector.finish()
     header = "# AgentRadar 周报\n\nAI agent 领域本周趋势 / 就业 / 行业简报。"
     return header + "\n\n" + "\n\n".join(sections)
 
@@ -56,7 +74,8 @@ def main(config: Config | None = None) -> None:
                               searcher=ZhipuSearchClient(config.zhipu_api_key))
 
     print("生成简报中(可能需要几十秒)...")
-    brief = generate_brief(client, registry, max_iterations=config.max_iterations)
+    brief = generate_brief(client, registry, max_iterations=config.max_iterations,
+                           trace_dir="traces")
 
     if _is_smtp_configured(config):
         ok = send_email("AgentRadar 周报", brief, config)

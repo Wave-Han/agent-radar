@@ -219,7 +219,8 @@ def main():
     client = build_client(config)
     registry = build_registry(conn, GitHubClient(token=config.github_token),
                               searcher=ZhipuSearchClient(config.zhipu_api_key))
-    orchestrator = Orchestrator(client, registry, max_iterations=config.max_iterations)
+    orchestrator = Orchestrator(client, registry, max_iterations=config.max_iterations,
+                               trace_dir="traces")
     brief_fn = lambda: generate_brief(client, registry, max_iterations=config.max_iterations)
     app = build_app(orchestrator, brief_fn)
     import os
