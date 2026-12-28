@@ -1,7 +1,10 @@
+import pytest
+
 from agent_radar.agent.experts import EXPERT_TOOLS
 from agent_radar.agent.orchestrator import Orchestrator
 from agent_radar.agent.registry import ToolRegistry
-from agent_radar.llm.client import ChatResponse
+from agent_radar.agent.tracing import load_trace
+from agent_radar.llm.client import ChatResponse, ToolCall
 
 
 class _ScriptedClient:
@@ -52,14 +55,14 @@ class _CaptureToolsClient:
 def test_run_expert_gets_only_its_tools():
     for dim in ["trend", "jobs", "industry", "learning", "general"]:
         client = _CaptureToolsClient(dim)
-        orch = Orchestrator(client, _full_registry())
+        orch = Orchestrator(client, _full_registry(), trace_dir=None)
         orch.run("问题")
         assert client.tool_batches == [set(EXPERT_TOOLS[dim])]
 
 
 def test_run_parallel_experts_get_only_their_tools():
     client = _CaptureToolsClient("jobs")
-    orch = Orchestrator(client, _full_registry())
+    orch = Orchestrator(client, _full_registry(), trace_dir=None)
     orch.run_parallel("问题", dims=["trend", "jobs"])
     # Order-insensitive: two worker threads may append in either order.
     assert len(client.tool_batches) == 2
@@ -90,7 +93,7 @@ def test_route_empty_content_falls_back_to_general():
 
 def test_run_routes_to_expert_and_returns_answer():
     client = _ScriptedClient("jobs", expert_reply="就业答案")
-    orch = Orchestrator(client, _full_registry())
+    orch = Orchestrator(client, _full_registry(), trace_dir=None)
     ans = orch.run("AI agent 就业?")
     assert ans.content == "就业答案"
     # the expert turn used the jobs expert prompt
@@ -110,7 +113,7 @@ class _StreamRouteClient:
 
 
 def test_run_stream_emits_route_then_expert_events():
-    orch = Orchestrator(_StreamRouteClient("jobs"), _full_registry())
+    orch = Orchestrator(_StreamRouteClient("jobs"), _full_registry(), trace_dir=None)
     events = list(orch.run_stream("AI agent 就业?"))
     assert events[0] == {"type": "route", "dim": "jobs"}
     assert events[1] == {"type": "delta", "content": "就业答案"}
@@ -181,7 +184,7 @@ class _ParallelMockClient:
 
 def test_run_parallel_runs_experts_and_synthesizes():
     client = _ParallelMockClient()
-    orch = Orchestrator(client, _full_registry())
+    orch = Orchestrator(client, _full_registry(), trace_dir=None)
     ans = orch.run_parallel("AI agent 全景分析", ["trend", "jobs", "industry"])
     assert ans.content == "synthesized-result"
     assert client.expert_count == 3
@@ -199,7 +202,7 @@ def test_run_parallel_aggregates_tokens():
             return ChatResponse(content="expert", usage={"total_tokens": 100})
 
     client = _TokenClient()
-    orch = Orchestrator(client, _full_registry())
+    orch = Orchestrator(client, _full_registry(), trace_dir=None)
     ans = orch.run_parallel("test", ["trend", "jobs", "industry"])
     assert ans.total_tokens == 300  # 3 experts × 100 tokens each
 
@@ -214,10 +217,69 @@ def test_synthesize_prompt_contains_expert_outputs():
                 return ChatResponse(content="ok")
             return ChatResponse(content="expert-answer")
 
-    orch = Orchestrator(_CaptureClient(), _full_registry())
+    orch = Orchestrator(_CaptureClient(), _full_registry(), trace_dir=None)
     orch.run_parallel("test question", ["trend", "jobs"])
     assert len(captured) == 1
     assert "trend" in captured[0]
     assert "jobs" in captured[0]
     assert "expert-answer" in captured[0]
     assert "test question" in captured[0]
+
+
+# ── Tracing tests ──────────────────────────────────────────────────
+
+def test_run_writes_trace_file_and_sets_answer_trace_id(tmp_path):
+    client = _ScriptedClient("jobs", expert_reply="答案")
+    orch = Orchestrator(client, _full_registry(), trace_dir=str(tmp_path))
+    ans = orch.run("AI agent 就业?")
+    assert ans.trace_id is not None
+    trace = load_trace(str(tmp_path), ans.trace_id)
+    assert trace is not None
+    kinds = [e["event"] for e in trace["events"]]
+    assert trace["events"][0]["event"] == "run.start"
+    assert "route.done" in kinds
+    assert "tool.call" not in kinds  # scripted expert made no tool calls
+
+
+def test_run_trace_records_tool_events(tmp_path):
+    class _ToolTurnClient:
+        """Router turn 1, expert requests read_profile, then answers."""
+        def __init__(self, label="jobs"):
+            self._label = label
+            self._n = 0
+
+        def chat(self, messages, tools, tool_choice="auto"):
+            self._n += 1
+            if self._n == 1:
+                return ChatResponse(content=self._label)
+            if self._n == 2:
+                return ChatResponse(tool_calls=[
+                    ToolCall(id="t", name="read_profile", arguments={})])
+            return ChatResponse(content="答案")
+
+    orch = Orchestrator(_ToolTurnClient(), _full_registry(),
+                        trace_dir=str(tmp_path))
+    ans = orch.run("AI agent 就业?")
+    trace = load_trace(str(tmp_path), ans.trace_id)
+    names = [e["name"] for e in trace["events"] if e["event"] == "tool.call"]
+    assert "read_profile" in names
+
+
+def test_run_writes_partial_trace_on_exception(tmp_path):
+    class _Boom:
+        def chat(self, messages, tools, tool_choice="auto"):
+            raise RuntimeError("model down")
+
+    orch = Orchestrator(_Boom(), _full_registry(), trace_dir=str(tmp_path))
+    with pytest.raises(RuntimeError):
+        orch.run("问题")
+    files = list(tmp_path.glob("*.jsonl"))
+    assert len(files) == 1  # finally wrote the partial trace
+
+
+def test_trace_dir_none_disables_tracing(tmp_path):
+    orch = Orchestrator(_ScriptedClient("jobs"), _full_registry(),
+                        trace_dir=None)
+    ans = orch.run("问题")
+    assert ans.trace_id is None
+    assert not list(tmp_path.glob("*.jsonl"))
