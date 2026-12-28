@@ -1,0 +1,138 @@
+"""Eval result persistence: save structured runs, list, diff, and gate.
+
+Every eval run (route / quality) is archived as one JSON file under
+EVAL_RESULTS_DIR with model config and threshold verdict, so regressions
+are diffable instead of remembered.
+"""
+import itertools
+import json
+import os
+import time
+import uuid
+from pathlib import Path
+
+EVAL_RESULTS_DIR = "eval_results"
+
+# Windows time.time() ticks at ~15.6ms, so back-to-back saves can carry the
+# SAME epoch; a per-process sequence breaks that tie deterministically.
+_SAVE_SEQ = itertools.count(1)
+
+
+def default_thresholds() -> dict:
+    """Gate thresholds; env-overridable (route >= 0.9, quality >= 0.7)."""
+    return {
+        "route": float(os.environ.get("AGENT_RADAR_EVAL_ROUTE_THRESHOLD",
+                                      "0.9")),
+        "quality": float(os.environ.get("AGENT_RADAR_EVAL_QUALITY_THRESHOLD",
+                                        "0.7")),
+    }
+
+
+def _eval_id(kind: str) -> str:
+    return f"{kind}-{uuid.uuid4().hex[:8]}-{time.strftime('%Y%m%d%H%M%S')}"
+
+
+def save_eval(kind: str, summary: dict, models: dict, thresholds: dict,
+              results_dir: str = EVAL_RESULTS_DIR) -> str:
+    """Persist one eval run; returns its id. summary may use either the
+    route runner's "results" key or the quality runner's "cases" key —
+    the stored schema always exposes "cases"."""
+    eval_id = _eval_id(kind)
+    record = {
+        "id": eval_id,
+        "kind": kind,
+        "timestamp": time.strftime("%Y-%m-%dT%H:%M:%S"),
+        "epoch": time.time(),  # wall-clock ordering key
+        "seq": next(_SAVE_SEQ),  # in-process tie-break (epoch clock is coarse)
+        "models": models,
+        "thresholds": thresholds,
+        "accuracy": summary.get("accuracy", 0.0),
+        "cases": summary.get("cases") or summary.get("results") or [],
+    }
+    record["passed_threshold"] = gate(record)
+    path = Path(results_dir)
+    path.mkdir(parents=True, exist_ok=True)
+    (path / f"{eval_id}.json").write_text(
+        json.dumps(record, ensure_ascii=False), encoding="utf-8")
+    return eval_id
+
+
+def load_eval(eval_id: str,
+              results_dir: str = EVAL_RESULTS_DIR) -> dict | None:
+    """Read one eval record; None when missing or unreadable."""
+    try:
+        text = (Path(results_dir) / f"{eval_id}.json").read_text(
+            encoding="utf-8")
+        return json.loads(text)
+    except (OSError, ValueError):
+        return None
+
+
+def list_evals(limit: int = 50,
+               results_dir: str = EVAL_RESULTS_DIR) -> list[dict]:
+    """Newest-first eval metadata, scanned from disk."""
+    directory = Path(results_dir)
+    if not directory.is_dir():
+        return []
+
+    def _sort_key(path: Path):
+        try:
+            record = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            record = {}
+        # Deterministic ordering: epoch (wall clock) then in-process seq;
+        # name is the last resort for records from other processes.
+        return (record.get("epoch") or path.stat().st_mtime,
+                record.get("seq", 0), path.name)
+
+    files = sorted(
+        (p for p in directory.glob("*.json") if p.is_file()),
+        key=_sort_key,
+        reverse=True,
+    )[:limit]
+    items = []
+    for path in files:
+        try:
+            record = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        items.append({
+            "id": record.get("id", path.stem),
+            "kind": record.get("kind", "?"),
+            "timestamp": record.get("timestamp", ""),
+            "accuracy": record.get("accuracy", 0.0),
+        })
+    return items
+
+
+def diff_evals(a: dict, b: dict) -> dict:
+    """Case-level diff, aligned by question text (never by index)."""
+    a_by_q = {c.get("question"): c for c in a.get("cases", [])}
+    b_by_q = {c.get("question"): c for c in b.get("cases", [])}
+    regressions, improvements = [], []
+    for q in a_by_q:
+        if q not in b_by_q:
+            continue
+        was, now = a_by_q[q].get("passed"), b_by_q[q].get("passed")
+        if was and not now:
+            regressions.append(b_by_q[q])
+        elif not was and now:
+            improvements.append(b_by_q[q])
+    removed = [a_by_q[q] for q in a_by_q if q not in b_by_q]
+    added = [b_by_q[q] for q in b_by_q if q not in a_by_q]
+    return {
+        "regressions": regressions,
+        "improvements": improvements,
+        "removed": removed,
+        "added": added,
+        "accuracy_change": b.get("accuracy", 0.0) - a.get("accuracy", 0.0),
+    }
+
+
+def gate(eval_dict: dict) -> bool:
+    """True when accuracy meets the kind's threshold; unknown kind -> False."""
+    kind = eval_dict.get("kind", "?")
+    thresholds = eval_dict.get("thresholds", {})
+    if kind not in thresholds:
+        return False
+    return eval_dict.get("accuracy", 0.0) >= thresholds[kind]

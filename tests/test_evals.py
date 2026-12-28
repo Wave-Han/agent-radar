@@ -39,3 +39,45 @@ def test_print_report_outputs_accuracy_and_failures(capsys):
     assert "准确率: 1/2" in out
     assert "FAIL" in out
     assert "实际=learning" in out
+
+
+def test_main_persists_route_eval(tmp_path, monkeypatch):
+    import json
+
+    import agent_radar.evals as evals_mod
+    from agent_radar.config import Config
+
+    fake_summary = {
+        "accuracy": 0.5,
+        "results": [
+            {"question": "q1", "expected": "trend", "actual": "trend",
+             "passed": True},
+            {"question": "q2", "expected": "jobs", "actual": "trend",
+             "passed": False},
+        ],
+        "total": 2, "passed": 1, "by_dim": {},
+    }
+    monkeypatch.setattr(evals_mod, "run_evals", lambda route_fn: fake_summary)
+    monkeypatch.setattr(
+        "agent_radar.config.load_config",
+        lambda *a, **k: Config(zhipu_api_key="k", github_token=None,
+                               model="glm-5.3",
+                               db_path=str(tmp_path / "x.db")),
+    )
+
+    class _StubClient:
+        # Construction is legit (orchestrator needs a client); chat is
+        # never called because run_evals is faked.
+        def chat(self, *a, **k):
+            raise AssertionError("no LLM chat expected in this test")
+
+    monkeypatch.setattr("agent_radar.cli.build_client",
+                        lambda cfg: _StubClient())
+    monkeypatch.setenv("AGENT_RADAR_EVAL_RESULTS_DIR", str(tmp_path / "evals"))
+    evals_mod.main()
+    files = list((tmp_path / "evals").glob("route-*.json"))
+    assert len(files) == 1
+    saved = json.loads(files[0].read_text(encoding="utf-8"))
+    assert saved["models"]["model"] == "glm-5.3"
+    assert saved["passed_threshold"] is False  # 0.5 < 0.9
+    assert len(saved["cases"]) == 2  # failed case persisted too
