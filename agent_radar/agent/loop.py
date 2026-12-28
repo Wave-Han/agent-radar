@@ -1,8 +1,10 @@
 """Self-built ReAct loop: think -> call tools -> observe -> repeat -> answer."""
 import json
+import time
 from dataclasses import dataclass, field
 
 from agent_radar.agent.registry import ToolRegistry
+from agent_radar.agent.tracing import new_span_id
 from agent_radar.llm.client import ChatClient
 
 JOB_CARD_TEMPLATE = """【就业行情卡】
@@ -59,6 +61,7 @@ class Answer:
     tools_used: list[str] = field(default_factory=list)
     citations: list[str] = field(default_factory=list)
     total_tokens: int = 0
+    trace_id: str | None = None  # set by the orchestrator owning the trace
 
 
 def _assistant_message(content, tool_calls) -> dict:
@@ -77,11 +80,20 @@ def _assistant_message(content, tool_calls) -> dict:
 
 class AgentLoop:
     def __init__(self, client: ChatClient, registry: ToolRegistry,
-                 max_iterations: int = 8, system_prompt: str = SYSTEM_PROMPT):
+                 max_iterations: int = 8, system_prompt: str = SYSTEM_PROMPT,
+                 on_event=None, trace_name: str = "agent_loop"):
         self._client = client
         self._registry = registry
         self._max = max_iterations
         self._system_prompt = system_prompt
+        self._on_event = on_event
+        self._trace_name = trace_name
+
+    def _emit(self, event: str, span_id: str, parent_id: str, name: str,
+              data: dict | None = None) -> None:
+        """Forward a trace event to the collector, if tracing is wired."""
+        if self._on_event is not None:
+            self._on_event(event, span_id, parent_id, name, data or {})
 
     def run(self, user_message: str, history: list[dict] | None = None) -> Answer:
         messages: list[dict] = [{"role": "system", "content": self._system_prompt}]
@@ -94,21 +106,39 @@ class AgentLoop:
         # alongside a tool call is not lost to the final wrap-up turn.
         contents: list[str] = []
 
-        for _ in range(self._max):
-            resp = self._client.chat(messages, self._registry.to_tools_param())
+        expert_span = new_span_id()
+        self._emit("expert.start", expert_span, "", self._trace_name)
+
+        for i in range(self._max):
+            tools_param = self._registry.to_tools_param()
+            turn_span = new_span_id()
+            self._emit("turn.start", turn_span, expert_span, f"turn-{i + 1}",
+                       {"tools_count": len(tools_param)})
+            resp = self._client.chat(messages, tools_param)
             total_tokens += (resp.usage or {}).get("total_tokens", 0)
             messages.append(_assistant_message(resp.content, resp.tool_calls))
             if resp.content:
                 contents.append(resp.content)
-            if not resp.tool_calls:
-                return Answer(content="\n\n".join(contents), tools_used=tools_used,
-                              total_tokens=total_tokens)
             for tc in resp.tool_calls:
                 tools_used.append(tc.name)
+                tool_span = new_span_id()
+                self._emit("tool.call", tool_span, turn_span, tc.name,
+                           {"args": tc.arguments})
+                started = time.perf_counter()
                 result = self._registry.execute(tc.name, tc.arguments)
+                self._emit("tool.result", tool_span, turn_span, tc.name,
+                           {"duration_ms": round((time.perf_counter() - started) * 1000),
+                            "preview": result})
                 messages.append({
                     "role": "tool", "tool_call_id": tc.id, "content": result,
                 })
+            self._emit("turn.done", turn_span, expert_span, f"turn-{i + 1}",
+                       {"content_len": len(resp.content or ""),
+                        "tool_calls": [tc.name for tc in resp.tool_calls],
+                        "tokens": (resp.usage or {}).get("total_tokens", 0)})
+            if not resp.tool_calls:
+                return Answer(content="\n\n".join(contents), tools_used=tools_used,
+                              total_tokens=total_tokens)
 
         return Answer(
             content="(达到最大推理轮数,请缩小问题范围后重试。)",
@@ -123,10 +153,17 @@ class AgentLoop:
         messages.append({"role": "user", "content": user_message})
         tools_used: list[str] = []
 
-        for _ in range(self._max):
+        expert_span = new_span_id()
+        self._emit("expert.start", expert_span, "", self._trace_name)
+
+        for i in range(self._max):
             content_parts: list[str] = []
             tool_calls = None
-            for event in self._client.stream(messages, self._registry.to_tools_param()):
+            tools_param = self._registry.to_tools_param()
+            turn_span = new_span_id()
+            self._emit("turn.start", turn_span, expert_span, f"turn-{i + 1}",
+                       {"tools_count": len(tools_param)})
+            for event in self._client.stream(messages, tools_param):
                 if event["type"] == "delta":
                     content_parts.append(event["content"])
                     yield event
@@ -143,15 +180,26 @@ class AgentLoop:
                     for tc in tool_calls
                 ]
             messages.append(assistant)
-            if not tool_calls:
-                yield {"type": "done", "tools_used": tools_used}
-                return
-            for tc in tool_calls:
+            for tc in tool_calls or []:
                 tools_used.append(tc["name"])
+                tool_span = new_span_id()
+                self._emit("tool.call", tool_span, turn_span, tc["name"],
+                           {"args": tc["arguments"]})
+                started = time.perf_counter()
                 yield {"type": "tool", "name": tc["name"]}
                 result = self._registry.execute(tc["name"], tc["arguments"])
+                self._emit("tool.result", tool_span, turn_span, tc["name"],
+                           {"duration_ms": round((time.perf_counter() - started) * 1000),
+                            "preview": result})
                 messages.append({
                     "role": "tool", "tool_call_id": tc["id"], "content": result,
                 })
+            self._emit("turn.done", turn_span, expert_span, f"turn-{i + 1}",
+                       {"content_len": len("".join(content_parts)),
+                        "tool_calls": [tc["name"] for tc in (tool_calls or [])],
+                        "tokens": 0})
+            if not tool_calls:
+                yield {"type": "done", "tools_used": tools_used}
+                return
 
         yield {"type": "error", "message": "达到最大推理轮数,请缩小问题范围后重试。"}
