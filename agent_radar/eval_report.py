@@ -1,0 +1,121 @@
+"""Eval report CLI: list / show / diff / gate over archived eval runs.
+
+Consumes eval_results/ (override with AGENT_RADAR_EVAL_RESULTS_DIR).
+`gate` exits non-zero when the latest route or quality eval is below
+threshold — that is the CI red flag the eval workflow checks.
+"""
+import os
+import sys
+
+from agent_radar.eval_store import (
+    EVAL_RESULTS_DIR, diff_evals, gate, list_evals, load_eval,
+)
+
+
+def _results_dir() -> str:
+    return os.environ.get("AGENT_RADAR_EVAL_RESULTS_DIR", EVAL_RESULTS_DIR)
+
+
+def _latest_two_same_kind() -> tuple[dict, dict] | None:
+    items = list_evals(results_dir=_results_dir())
+    for item in items:  # newest item's kind wins
+        kind = item["kind"]
+        same = [i for i in items if i["kind"] == kind]
+        if len(same) >= 2:
+            # baseline (older) first, newest second: diff reads old -> new
+            return same[1], same[0]
+    return None
+
+
+def cmd_list() -> None:
+    items = list_evals(results_dir=_results_dir())
+    if not items:
+        print("暂无 eval 记录。")
+        return
+    for it in items:
+        print(f"{it['id']}  {it['kind']}  accuracy={it['accuracy']}")
+
+
+def cmd_show(eval_id: str) -> None:
+    record = load_eval(eval_id, results_dir=_results_dir())
+    if record is None:
+        print(f"未找到 eval: {eval_id}")
+        raise SystemExit(1)
+    print(f"eval: {record['id']}  kind={record['kind']}")
+    print(f"models: {record.get('models', {})}")
+    print(f"accuracy: {record.get('accuracy')}  "
+          f"passed_threshold={record.get('passed_threshold')}")
+    for case in record.get("cases", []):
+        mark = "PASS" if case.get("passed") else "FAIL"
+        print(f"  [{mark}] {case.get('question')}")
+
+
+def cmd_diff(eval_ids: list[str]) -> None:
+    if len(eval_ids) >= 2:
+        a = load_eval(eval_ids[0], results_dir=_results_dir())
+        b = load_eval(eval_ids[1], results_dir=_results_dir())
+        if a is None or b is None:
+            print("未找到指定的 eval 记录。")
+            raise SystemExit(1)
+    else:
+        pair = _latest_two_same_kind()
+        if pair is None:
+            print("没有可对比的同 kind 记录(需要至少两次同 kind eval)。")
+            return
+        a = load_eval(pair[0]["id"], results_dir=_results_dir())
+        b = load_eval(pair[1]["id"], results_dir=_results_dir())
+    d = diff_evals(a or {}, b or {})
+    for case in d["regressions"]:
+        print(f"⚠️ PASS→FAIL  {case.get('question')}")
+    for case in d["improvements"]:
+        print(f"+ FAIL→PASS  {case.get('question')}")
+    for case in d["removed"]:
+        print(f"- removed    {case.get('question')}")
+    for case in d["added"]:
+        print(f"+ added      {case.get('question')}")
+    print(f"accuracy: {(a or {}).get('accuracy')} → {(b or {}).get('accuracy')}"
+          f" ({d['accuracy_change']:+.3f})")
+
+
+def cmd_gate() -> None:
+    items = list_evals(results_dir=_results_dir())
+    latest: dict[str, dict] = {}
+    for item in items:
+        latest.setdefault(item["kind"], item)
+    missing = [k for k in ("route", "quality") if k not in latest]
+    if missing:
+        print(f"缺少 eval 类别: {', '.join(missing)} — 先运行对应 eval 再执行门禁。")
+        raise SystemExit(1)
+    failed = []
+    for kind in ("route", "quality"):
+        record = load_eval(latest[kind]["id"], results_dir=_results_dir())
+        if record is None or not gate(record):
+            failed.append(latest[kind])
+    if failed:
+        for item in failed:
+            print(f"红牌: {item['kind']} eval {item['id']} "
+                  f"accuracy={item['accuracy']} 低于阈值")
+        raise SystemExit(1)
+    print("PASS(绿牌): route 与 quality 均达阈值")
+
+
+def main(argv: list[str] | None = None) -> None:
+    """Entry: list (default) / show <id> / diff [a b] / gate."""
+    argv = list(sys.argv[1:]) if argv is None else list(argv)
+    cmd = argv[0] if argv else "list"
+    if cmd == "list":
+        cmd_list()
+    elif cmd == "show" and len(argv) >= 2:
+        cmd_show(argv[1])
+    elif cmd == "diff":
+        cmd_diff(argv[1:])
+    elif cmd == "gate":
+        cmd_gate()
+    else:
+        print("用法: python -m agent_radar.eval_report "
+              "[list | show <id> | diff [a b] | gate]")
+        raise SystemExit(2)
+
+
+if __name__ == "__main__":
+    main()
