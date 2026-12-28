@@ -30,12 +30,19 @@ SPEC = {
 
 
 def make_tool(searcher):
-    """searcher: callable(query, count) -> list[dict] with title/content/link."""
+    """searcher: callable(query, count) -> list[dict] with title/content/link.
+
+    Distinguishes service errors from genuinely empty results so the model
+    can retry or degrade honestly instead of guessing."""
     def run(query: str, count: int = 5) -> str:
-        results = searcher(query, count)
+        try:
+            results = searcher(query, count)
+        except Exception as e:  # noqa: BLE001 - error surfaced to the model
+            return (f"搜索服务调用出错:{e}。可重试一次;若仍失败,请基于已有知识"
+                    "回答并明确说明数据非实时。")
         if not results:
-            return ("搜索无结果或搜索服务暂不可用。请在回答中说明数据时效局限,"
-                    "不要编造实时信息。")
+            return (f"搜索「{query}」无结果。请基于已有知识回答,"
+                    "并说明数据可能非实时。")
         lines = []
         for i, r in enumerate(results, 1):
             date = r.get("publish_date") or "未知时间"

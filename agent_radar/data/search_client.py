@@ -1,10 +1,13 @@
 """Thin Zhipu standalone web-search client (POST /api/paas/v4/web_search)."""
+import sys
+
 import requests
 
 
 class ZhipuSearchClient:
     """Calls bigmodel's standalone search API. Returns [] on any failure so
-    callers degrade gracefully instead of crashing the agent loop."""
+    callers degrade gracefully instead of crashing the agent loop — but the
+    failure is printed to stderr so transient outages stay diagnosable."""
 
     BASE_URL = "https://open.bigmodel.cn/api/paas/v4/web_search"
 
@@ -31,5 +34,7 @@ class ZhipuSearchClient:
             resp.raise_for_status()
             data = resp.json()
             return data.get("search_result") or []
-        except Exception:  # noqa: BLE001 - degrade to empty results
+        except Exception as e:  # noqa: BLE001 - degrade, but stay visible
+            print(f"[web_search] search failed for {query!r}: {e}",
+                  file=sys.stderr)
             return []
