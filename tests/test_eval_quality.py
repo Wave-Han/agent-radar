@@ -68,3 +68,33 @@ def test_run_quality_evals_with_fakes():
     assert summary["passed_criteria"] == 1
     assert summary["accuracy"] == 0.5
     assert summary["cases"][0]["judge"]["results"] == [True, False]
+
+
+def test_main_persists_quality_eval(tmp_path, monkeypatch):
+    import json
+
+    import agent_radar.eval_quality as eq_mod
+    from agent_radar.config import Config
+
+    fake_summary = {
+        "cases": [{"question": "q1", "tools_used": [], "total_tokens": 0,
+                   "answer_preview": "答案",
+                   "judge": {"passed": 1, "total": 1, "results": [True]}}],
+        "total_criteria": 1, "passed_criteria": 1, "accuracy": 1.0,
+    }
+    monkeypatch.setattr(eq_mod, "run_quality_evals",
+                        lambda orch, client, cases=None: fake_summary)
+    monkeypatch.setattr(
+        "agent_radar.config.load_config",
+        lambda *a, **k: Config(zhipu_api_key="k", github_token=None,
+                               model="glm-5.3",
+                               db_path=str(tmp_path / "x.db")),
+    )
+    monkeypatch.setenv("AGENT_RADAR_EVAL_RESULTS_DIR", str(tmp_path / "evals"))
+    eq_mod.main()
+    files = list((tmp_path / "evals").glob("quality-*.json"))
+    assert len(files) == 1
+    saved = json.loads(files[0].read_text(encoding="utf-8"))
+    assert saved["kind"] == "quality"
+    assert saved["passed_threshold"] is True  # 1.0 >= 0.7
+    assert saved["cases"][0]["question"] == "q1"

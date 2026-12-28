@@ -68,12 +68,17 @@ def print_report(summary: dict) -> None:
 
 
 def main() -> None:
+    import os
+
     from agent_radar.config import ensure_utf8_stdout
     ensure_utf8_stdout()
     from agent_radar.agent.orchestrator import Orchestrator
     from agent_radar.agent.registry import ToolRegistry
     from agent_radar.cli import build_client
     from agent_radar.config import load_config
+    from agent_radar.eval_store import (
+        EVAL_RESULTS_DIR, default_thresholds, save_eval,
+    )
 
     config = load_config()
     if not config.zhipu_api_key:
@@ -83,6 +88,16 @@ def main() -> None:
     print(f"路由评估:共 {len(EVAL_CASES)} 题(每题一次轻量调用)...\n")
     summary = run_evals(orch.route)
     print_report(summary)
+    # Archive the run so regressions stay diffable (see eval_report).
+    results_dir = os.environ.get("AGENT_RADAR_EVAL_RESULTS_DIR",
+                                 EVAL_RESULTS_DIR)
+    models = {"model": config.model,
+              "route_model": config.route_model or "",
+              "deepseek_model": config.deepseek_model}
+    eval_id = save_eval("route", summary, models=models,
+                        thresholds=default_thresholds(),
+                        results_dir=results_dir)
+    print(f"\n已存档 eval: {eval_id}")
 
 
 if __name__ == "__main__":

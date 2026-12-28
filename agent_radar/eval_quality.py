@@ -139,6 +139,8 @@ def print_quality_report(summary: dict) -> None:
 
 
 def main(limit=None) -> None:
+    import os
+
     from agent_radar.config import ensure_utf8_stdout
     ensure_utf8_stdout()
     from agent_radar.agent.orchestrator import Orchestrator
@@ -146,6 +148,9 @@ def main(limit=None) -> None:
     from agent_radar.config import load_config
     from agent_radar.data.github_client import GitHubClient
     from agent_radar.data.search_client import ZhipuSearchClient
+    from agent_radar.eval_store import (
+        EVAL_RESULTS_DIR, default_thresholds, save_eval,
+    )
     from agent_radar.llm.client import ZhipuEmbeddingClient
     from agent_radar.store.db import get_connection, init_db
 
@@ -167,6 +172,16 @@ def main(limit=None) -> None:
     print(f"质量评估:共 {len(cases)} 题(每题完整跑 agent + 1 次 judge,可能需要几分钟)...\n")
     summary = run_quality_evals(orchestrator, client, cases)
     print_quality_report(summary)
+    # Archive the run so regressions stay diffable (see eval_report).
+    results_dir = os.environ.get("AGENT_RADAR_EVAL_RESULTS_DIR",
+                                 EVAL_RESULTS_DIR)
+    models = {"model": config.model,
+              "route_model": config.route_model or "",
+              "deepseek_model": config.deepseek_model}
+    eval_id = save_eval("quality", summary, models=models,
+                        thresholds=default_thresholds(),
+                        results_dir=results_dir)
+    print(f"\n已存档 eval: {eval_id}")
 
 
 if __name__ == "__main__":
