@@ -1,0 +1,81 @@
+import time
+
+from agent_radar.eval_store import (
+    default_thresholds, diff_evals, gate, list_evals, load_eval, save_eval,
+)
+
+
+def _summary(accuracy, cases):
+    return {"accuracy": accuracy, "cases": cases,
+            "total": len(cases), "passed": int(accuracy * len(cases))}
+
+
+def test_save_load_roundtrip_schema(tmp_path):
+    sid = save_eval("route", _summary(1.0, [
+        {"question": "q1", "expected": "trend", "actual": "trend",
+         "passed": True},
+    ]), models={"model": "glm-5.3"},
+        thresholds={"route": 0.9, "quality": 0.7},
+        results_dir=str(tmp_path))
+    assert sid.startswith("route-")
+    loaded = load_eval(sid, results_dir=str(tmp_path))
+    assert loaded["id"] == sid
+    assert loaded["kind"] == "route"
+    assert loaded["models"]["model"] == "glm-5.3"
+    assert loaded["thresholds"]["route"] == 0.9
+    assert loaded["passed_threshold"] is True
+    assert loaded["cases"][0]["question"] == "q1"
+
+
+def test_save_normalizes_route_results_key(tmp_path):
+    # run_evals uses "results"; the stored schema always uses "cases".
+    sid = save_eval("route", {
+        "accuracy": 0.5,
+        "results": [{"question": "q1", "passed": True}],
+        "total": 1, "passed": 1,
+    }, models={}, thresholds={"route": 0.9, "quality": 0.7},
+        results_dir=str(tmp_path))
+    loaded = load_eval(sid, results_dir=str(tmp_path))
+    assert loaded["cases"][0]["question"] == "q1"
+
+
+def test_list_newest_first_and_missing_dir(tmp_path):
+    assert list_evals(results_dir=str(tmp_path)) == []
+    for acc in (0.5, 0.9):
+        save_eval("route", _summary(acc, []), models={},
+                  thresholds={"route": 0.9}, results_dir=str(tmp_path))
+        time.sleep(0.01)
+    items = list_evals(results_dir=str(tmp_path))
+    assert len(items) == 2
+    assert items[0]["accuracy"] == 0.9  # newest first
+
+
+def test_diff_aligns_by_question_text():
+    a = {"accuracy": 0.5, "cases": [
+        {"question": "q1", "passed": True},
+        {"question": "q2", "passed": True},
+    ]}
+    b = {"accuracy": 0.5, "cases": [
+        {"question": "q1", "passed": False},   # regression
+        {"question": "q3", "passed": True},    # added (q2 removed)
+    ]}
+    d = diff_evals(a, b)
+    assert [c["question"] for c in d["regressions"]] == ["q1"]
+    assert d["improvements"] == []
+    assert [c["question"] for c in d["removed"]] == ["q2"]
+    assert [c["question"] for c in d["added"]] == ["q3"]
+
+
+def test_gate_boundary_is_inclusive():
+    t = {"route": 0.9, "quality": 0.7}
+    assert gate({"kind": "route", "accuracy": 0.9, "thresholds": t}) is True
+    assert gate({"kind": "route", "accuracy": 0.89, "thresholds": t}) is False
+    assert gate({"kind": "quality", "accuracy": 0.7, "thresholds": t}) is True
+    assert gate({"kind": "mystery", "accuracy": 1.0, "thresholds": t}) is False
+
+
+def test_default_thresholds_env_override(monkeypatch):
+    monkeypatch.setenv("AGENT_RADAR_EVAL_ROUTE_THRESHOLD", "0.95")
+    t = default_thresholds()
+    assert t["route"] == 0.95
+    assert t["quality"] == 0.7
