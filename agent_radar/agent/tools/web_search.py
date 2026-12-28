@@ -30,13 +30,20 @@ SPEC = {
 
 
 def make_tool(searcher):
-    """searcher: callable(query, count) -> list[dict] with title/content/link.
+    """Build the web_search tool.
 
-    Distinguishes service errors from genuinely empty results so the model
-    can retry or degrade honestly instead of guessing."""
-    def run(query: str, count: int = 5) -> str:
+    searcher: either a callable(query, count) or a client object exposing
+    .search(query, count) — both injection shapes are accepted (poka-yoke:
+    passing the client object once made every call fail with 'not callable').
+
+    The run() signature tolerates extra model-sent kwargs (models may add
+    plugin-style params like search_engine) and coerces string counts.
+    """
+    search_fn = searcher if callable(searcher) else searcher.search
+
+    def run(query: str, count: int = 5, **_extra_model_kwargs) -> str:
         try:
-            results = searcher(query, count)
+            results = search_fn(query, int(count))
         except Exception as e:  # noqa: BLE001 - error surfaced to the model
             return (f"搜索服务调用出错:{e}。可重试一次;若仍失败,请基于已有知识"
                     "回答并明确说明数据非实时。")

@@ -7,8 +7,40 @@ def _fake_searcher(results):
     return search
 
 
+class _FakeSearchClient:
+    """Real protocol shape: ZhipuSearchClient is NOT callable — it exposes
+    .search(). The tool must accept this shape too (wiring once passed the
+    client object and every call failed with 'not callable')."""
+
+    def __init__(self, results):
+        self._results = results
+
+    def search(self, query, count=5):
+        return self._results
+
+
 def test_spec_names_web_search():
     assert SPEC["function"]["name"] == "web_search"
+
+
+def test_accepts_client_object_with_search_method():
+    tool = make_tool(_FakeSearchClient([
+        {"title": "t", "content": "c", "link": "https://x",
+         "media": "m", "publish_date": "2026-12-28"},
+    ]))
+    out = tool(query="AI agent 融资")
+    assert "https://x" in out
+
+
+def test_ignores_extra_model_kwargs_and_string_count():
+    # Models sometimes send plugin-style extras (search_engine, ...) and
+    # string-typed counts; binding-time tolerance keeps the call alive.
+    tool = make_tool(_fake_searcher([
+        {"title": "t", "content": "c", "link": "https://x",
+         "media": "m", "publish_date": None},
+    ]))
+    out = tool(query="AI agent 融资", search_engine="search_pro", count="3")
+    assert "https://x" in out
 
 
 def test_formats_results_with_links_and_dates():
