@@ -39,3 +39,5 @@ htmlcov/
 Thumbs.db
 
 traces/
+
+eval_results/

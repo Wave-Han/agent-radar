@@ -24,6 +24,7 @@
 | 17 | 工具子集 | 每专家只注册相关工具(EXPERT_TOOLS + registry.subset) | prompt/注册表强一致测试、schema 6→2/3 省 token、fail-fast 防呆 | 130 |
 | 18 | 模型世代升级 | glm-5.3/deepseek-flash + web_search 工具化(独立搜索 API) | 服务端丢弃混合 web_search 插件(实测)、loop content 累积、fake 协议形状=真实类、静默吞异常的代价 | 146 |
 | 19 | 可观测性 | trace 全链路(事件回调 DI→JSONL 落盘→web /traces + CLI 摘要) | 扁平事件+父子 span、并发加锁、隐私裁剪、partial-trace finally、路径注入防护 | 161 |
+| 20 | eval 门禁 | eval 落盘(eval_store)+ diff 报告 + gate 阈值 + Actions workflow_dispatch | 结果可追溯替代记忆、question 对齐 diff、红牌 exit code、`pytest|tail` 吞退出码重演 | 179 |
 
 **第 18 轮质量 eval 轨迹(EDD 实战)**:47.1% → 76.5% → 100%(搜索全灭,降级撑分)→ 94.1% → **100%(实时数据)**。教训:①通过率合格 ≠ 能力合格(judge 给诚实降级打满分);②fake 与真实类协议形状不一致 = 集成缺口(lambda 全绿、client 对象全灭);③两层吞异常把接线错误伪装成"瞬时故障",误导诊断两轮——可观测性优先。
 

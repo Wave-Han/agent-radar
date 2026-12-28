@@ -55,6 +55,8 @@ python -m agent_radar.web
 
 ## 测试
 
+Eval 回归门禁:eval 结果落盘 `eval_results/`,`python -m agent_radar.eval_report` 可 list / diff(对比最近两次,case 级回归标注)/ gate(阈值红牌);GitHub Actions `eval` 工作流(手动触发)一键真实回归,报告附 run artifact。
+
 ```bash
 python -m pytest -v
 ```

@@ -4,6 +4,7 @@ Every eval run (route / quality) is archived as one JSON file under
 EVAL_RESULTS_DIR with model config and threshold verdict, so regressions
 are diffable instead of remembered.
 """
+import itertools
 import json
 import os
 import time
@@ -11,6 +12,10 @@ import uuid
 from pathlib import Path
 
 EVAL_RESULTS_DIR = "eval_results"
+
+# Windows time.time() ticks at ~15.6ms, so back-to-back saves can carry the
+# SAME epoch; a per-process sequence breaks that tie deterministically.
+_SAVE_SEQ = itertools.count(1)
 
 
 def default_thresholds() -> dict:
@@ -37,6 +42,8 @@ def save_eval(kind: str, summary: dict, models: dict, thresholds: dict,
         "id": eval_id,
         "kind": kind,
         "timestamp": time.strftime("%Y-%m-%dT%H:%M:%S"),
+        "epoch": time.time(),  # wall-clock ordering key
+        "seq": next(_SAVE_SEQ),  # in-process tie-break (epoch clock is coarse)
         "models": models,
         "thresholds": thresholds,
         "accuracy": summary.get("accuracy", 0.0),
@@ -67,9 +74,20 @@ def list_evals(limit: int = 50,
     directory = Path(results_dir)
     if not directory.is_dir():
         return []
+
+    def _sort_key(path: Path):
+        try:
+            record = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            record = {}
+        # Deterministic ordering: epoch (wall clock) then in-process seq;
+        # name is the last resort for records from other processes.
+        return (record.get("epoch") or path.stat().st_mtime,
+                record.get("seq", 0), path.name)
+
     files = sorted(
         (p for p in directory.glob("*.json") if p.is_file()),
-        key=lambda p: (p.stat().st_mtime, p.name),
+        key=_sort_key,
         reverse=True,
     )[:limit]
     items = []
