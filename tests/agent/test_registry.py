@@ -26,6 +26,16 @@ def test_execute_returns_error_string_on_exception():
     assert "failed" in out and "nope" in out
 
 
+def test_execute_unknown_tool_returns_error_string():
+    # Runtime leniency: a model-emitted call for an unregistered tool
+    # (e.g. GLM's built-in web_search) becomes an observation the model
+    # can recover from, not a crash. Wiring typos stay fail-fast in subset().
+    reg = ToolRegistry()
+    reg.register(_spec("a"), lambda **kw: "A")
+    out = reg.execute("web_search", {})
+    assert "failed" in out and "web_search" in out
+
+
 def test_subset_returns_filtered_registry():
     reg = ToolRegistry()
     reg.register(_spec("a"), lambda **kw: "A")

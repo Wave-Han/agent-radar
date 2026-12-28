@@ -25,7 +25,14 @@ class ToolRegistry:
         return [t.spec for t in self._tools.values()]
 
     def execute(self, name: str, arguments: dict) -> str:
-        tool = self._tools[name]
+        # Runtime leniency by design: a model-emitted call for an
+        # unregistered tool (e.g. GLM's built-in web_search) becomes an
+        # error observation the model can recover from. Wiring-time typos
+        # are caught by subset()'s fail-fast instead.
+        tool = self._tools.get(name)
+        if tool is None:
+            return (f"Tool '{name}' failed: unknown tool "
+                    f"(registered: {self.names()})")
         try:
             return tool.fn(**arguments)
         except Exception as e:  # noqa: BLE001 - return error string to the model

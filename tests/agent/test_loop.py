@@ -44,6 +44,18 @@ def test_loop_runs_tool_then_answers():
     assert ans.tools_used == ["echo"]
 
 
+def test_loop_recovers_when_model_calls_unregistered_tool():
+    # GLM sometimes emits its built-in web_search as a tool_call even
+    # though it is not in the registry; the loop must turn that into an
+    # observation and let the model answer anyway.
+    client = FakeClient([
+        _resp(tool_calls=[ToolCall(id="1", name="web_search", arguments={})]),
+        _resp(content="recovered"),
+    ])
+    ans = AgentLoop(client, _echo_registry()).run("hi")
+    assert ans.content == "recovered"
+
+
 def test_loop_caps_at_max_iterations():
     # Always requests a tool call -> never terminates naturally.
     forever = _resp(tool_calls=[ToolCall(id="1", name="echo", arguments={})])
