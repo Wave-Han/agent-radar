@@ -107,3 +107,40 @@ def test_print_answer_summary_includes_trace_and_tokens(capsys):
                                  trace_id="abcd1234-20261228000000"))
     out = capsys.readouterr().out
     assert "abcd1234" in out and "42" in out and "web_search" in out
+
+
+def test_run_turn_passes_history_to_orchestrator():
+    from agent_radar.agent.loop import Answer
+    from agent_radar.cli import run_turn
+
+    calls = {}
+
+    class _FakeLoop:
+        def run(self, user, history=None):
+            calls["history"] = history
+            return Answer(content="ok")
+
+    hist = [{"role": "user", "content": "q1"},
+             {"role": "assistant", "content": "a1"}]
+    run_turn(_FakeLoop(), "q2", history=hist)
+    assert calls["history"] == hist
+
+
+def test_run_turn_without_history_keeps_call_compatible():
+    from agent_radar.agent.loop import Answer
+    from agent_radar.cli import run_turn
+
+    class _FakeLoop:
+        def run(self, user, history=None):
+            assert history is None
+            return Answer(content="ok")
+
+    assert run_turn(_FakeLoop(), "hi").content == "ok"
+
+
+def test_build_summarizer_none_without_key():
+    from agent_radar.cli import _build_summarizer
+    from agent_radar.config import Config
+
+    cfg = Config(zhipu_api_key="", github_token=None, model="m", db_path="x")
+    assert _build_summarizer(cfg) is None

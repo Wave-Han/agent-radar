@@ -1,4 +1,5 @@
 """CLI REPL: wiring, first-run profile onboarding, conversation loop."""
+from agent_radar.agent.conversation import ConversationHistory
 from agent_radar.agent.orchestrator import Orchestrator
 from agent_radar.agent.registry import ToolRegistry
 from agent_radar.agent.tools import github_stats as gh_tool
@@ -82,10 +83,39 @@ def print_answer_summary(ans) -> None:
     print(f"[trace {trace}] tools={tools} tokens={ans.total_tokens}")
 
 
-def run_turn(loop, user: str):
-    """Run one conversation turn. Return Answer, or None on failure (after printing)."""
+_SUMMARIZE_PROMPT = (
+    "用不超过150字简体中文摘要以下对话的关键信息"
+    "(用户背景、已给结论、待办事项),只输出摘要:\n"
+)
+
+
+def _build_summarizer(config: Config):
+    """LLM summary of compacted-away turns, on the cheap route/model tier.
+
+    Returns None without a key; summarize() failures are handled inside
+    ConversationHistory (mechanical fallback), never raised here."""
+    if not config.zhipu_api_key:
+        return None
+    client = ZhipuChatClient(config.zhipu_api_key,
+                             model=config.route_model or config.model)
+
+    def summarize(text: str) -> str:
+        resp = client.chat(
+            messages=[{"role": "user", "content": _SUMMARIZE_PROMPT + text[:3000]}],
+            tools=[],
+        )
+        return resp.content or ""
+
+    return summarize
+
+
+def run_turn(loop, user: str, history=None):
+    """Run one conversation turn. Return Answer, or None on failure (after printing).
+
+    history: the current ConversationHistory view (list[dict]) or None;
+    passed straight through to the orchestrator."""
     try:
-        return loop.run(user)
+        return loop.run(user, history=history)
     except Exception as e:  # noqa: BLE001 - keep the REPL alive
         print(f"\n⚠️ 模型调用失败,请检查 API key/余额/网络后重试。({e})")
         return None
@@ -114,6 +144,7 @@ def main(config: Config | None = None) -> None:
                               route_client=route_client)
 
     print("AgentRadar 就绪。/multi 并行分析,/profile 查看画像,Ctrl+C 退出。\n")
+    history = ConversationHistory(summarizer=_build_summarizer(config))
     while True:
         try:
             user = input("你: ").strip()
@@ -141,11 +172,16 @@ def main(config: Config | None = None) -> None:
                 print(f"⚠️ 并行分析失败: {e}")
             print()
             continue
-        ans = run_turn(loop, user)
+        ans = run_turn(loop, user, history=history.messages())
         if ans is None:
             continue
         print(f"\nAgentRadar: {ans.content}")
         print_answer_summary(ans)
+        # Thread this turn into the conversation; compaction is budget-aware.
+        before = history.stats()["compactions"]
+        history.append_turn(user, ans.content)
+        if history.stats()["compactions"] > before:
+            print("(上下文已压缩:早期轮合并为摘要,近期轮保留原文)")
         print()
 
 
