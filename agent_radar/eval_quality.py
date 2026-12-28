@@ -145,6 +145,7 @@ def main(limit=None) -> None:
     from agent_radar.cli import build_client, build_registry
     from agent_radar.config import load_config
     from agent_radar.data.github_client import GitHubClient
+    from agent_radar.data.search_client import ZhipuSearchClient
     from agent_radar.llm.client import ZhipuEmbeddingClient
     from agent_radar.store.db import get_connection, init_db
 
@@ -156,7 +157,9 @@ def main(limit=None) -> None:
     init_db(conn)
     client = build_client(config)
     embedder = ZhipuEmbeddingClient(config.zhipu_api_key)
-    registry = build_registry(conn, GitHubClient(token=config.github_token), embedder)
+    registry = build_registry(conn, GitHubClient(token=config.github_token),
+                              embedder,
+                              searcher=ZhipuSearchClient(config.zhipu_api_key))
     orchestrator = Orchestrator(client, registry, max_iterations=config.max_iterations)
 
     cases = QUALITY_CASES[:limit] if limit else QUALITY_CASES

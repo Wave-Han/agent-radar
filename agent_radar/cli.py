@@ -5,8 +5,10 @@ from agent_radar.agent.tools import github_stats as gh_tool
 from agent_radar.agent.tools import kb as kb_tool
 from agent_radar.agent.tools import memory as memory_tool
 from agent_radar.agent.tools import profile as profile_tool
+from agent_radar.agent.tools import web_search as ws_tool
 from agent_radar.config import Config, ensure_utf8_stdout, load_config
 from agent_radar.data.github_client import GitHubClient
+from agent_radar.data.search_client import ZhipuSearchClient
 from agent_radar.llm.client import (
     DeepSeekChatClient,
     ResilientClient,
@@ -17,7 +19,8 @@ from agent_radar.store.db import get_connection, init_db
 from agent_radar.store.profile import load_profile, patch_profile
 
 
-def build_registry(conn, github: GitHubClient, embedder=None) -> ToolRegistry:
+def build_registry(conn, github: GitHubClient, embedder=None,
+                   searcher=None) -> ToolRegistry:
     reg = ToolRegistry()
     reg.register(gh_tool.SPEC, gh_tool.make_tool(github))
     reg.register(profile_tool.READ_SPEC, profile_tool.make_read_tool(conn))
@@ -25,6 +28,10 @@ def build_registry(conn, github: GitHubClient, embedder=None) -> ToolRegistry:
     reg.register(memory_tool.READ_SPEC, memory_tool.make_read_tool(conn, embedder))
     reg.register(memory_tool.WRITE_SPEC, memory_tool.make_write_tool(conn, embedder))
     reg.register(kb_tool.SEARCH_SPEC, kb_tool.make_tool(conn, embedder))
+    if searcher is not None:
+        # Real-time search as a first-class function tool; without a
+        # searcher the agent degrades gracefully (no live data).
+        reg.register(ws_tool.SPEC, ws_tool.make_tool(searcher))
     return reg
 
 
@@ -88,8 +95,9 @@ def main(config: Config | None = None) -> None:
 
     client = build_client(config)
     embedder = ZhipuEmbeddingClient(config.zhipu_api_key)
+    searcher = ZhipuSearchClient(config.zhipu_api_key)
     registry = build_registry(
-        conn, GitHubClient(token=config.github_token), embedder
+        conn, GitHubClient(token=config.github_token), embedder, searcher
     )
     route_client = None
     if config.route_model and config.route_model != config.model:

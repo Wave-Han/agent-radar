@@ -14,6 +14,15 @@ def test_build_registry_registers_all_tools(tmp_db):
         "github_stats", "read_profile", "update_profile",
         "read_memory", "write_memory", "search_docs",
     } <= set(reg.names())
+    # Without a searcher the search tool is not registered (graceful degrade).
+    assert "web_search" not in reg.names()
+
+
+def test_build_registry_registers_web_search_with_searcher(tmp_db):
+    init_db(tmp_db)
+    reg = cli.build_registry(tmp_db, GitHubClient(),
+                             searcher=lambda q, count=5: [])
+    assert "web_search" in reg.names()
 
 
 def test_expert_tools_resolve_against_real_registry(tmp_db):
@@ -22,7 +31,8 @@ def test_expert_tools_resolve_against_real_registry(tmp_db):
     from agent_radar.agent.experts import EXPERT_TOOLS
 
     init_db(tmp_db)
-    reg = cli.build_registry(tmp_db, GitHubClient())
+    reg = cli.build_registry(tmp_db, GitHubClient(),
+                             searcher=lambda q, count=5: [])
     for dim, names in EXPERT_TOOLS.items():
         assert set(reg.subset(names).names()) == set(names), dim
 

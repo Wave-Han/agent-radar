@@ -1,7 +1,7 @@
 # AgentRadar
 
 ![CI](https://github.com/Wave-Han/agent-radar/actions/workflows/ci.yml/badge.svg)
-![Tests](https://img.shields.io/badge/tests-120%20passed-brightgreen)
+![Tests](https://img.shields.io/badge/tests-143%20passed-brightgreen)
 ![Python](https://img.shields.io/badge/python-3.11%2B-blue)
 
 对话式 AI agent:实时追踪 AI agent 领域的**行情与趋势**(技术生态 / 就业 / 行业动态),并基于你的个人画像给出**强个性化学习方向**建议。
@@ -67,7 +67,7 @@ python -m pytest -v
 用户 (CLI) → Orchestrator.route(轻量 LLM 分类维度)
            → 维度专家 AgentLoop(专属 system_prompt)
            → ResilientClient → 模型 (GLM 主,DeepSeek 兜底)
-              ↘ tools: github_stats / read_profile / update_profile / read_memory / write_memory
+              ↘ tools: web_search / github_stats / read_profile / update_profile / read_memory / write_memory
 ```
 
 - `agent_radar/agent/orchestrator.py` — 路由分类 + 调度专家

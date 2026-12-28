@@ -161,6 +161,7 @@ def main():
     from agent_radar.brief import generate_brief
     from agent_radar.cli import build_client, build_registry
     from agent_radar.data.github_client import GitHubClient
+    from agent_radar.data.search_client import ZhipuSearchClient
     from agent_radar.store.db import get_connection, init_db
 
     config = load_config()
@@ -170,7 +171,8 @@ def main():
     conn = get_connection(config.db_path)
     init_db(conn)
     client = build_client(config)
-    registry = build_registry(conn, GitHubClient(token=config.github_token))
+    registry = build_registry(conn, GitHubClient(token=config.github_token),
+                              searcher=ZhipuSearchClient(config.zhipu_api_key))
     orchestrator = Orchestrator(client, registry, max_iterations=config.max_iterations)
     brief_fn = lambda: generate_brief(client, registry, max_iterations=config.max_iterations)
     app = build_app(orchestrator, brief_fn)

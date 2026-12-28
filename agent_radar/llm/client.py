@@ -40,10 +40,17 @@ def _parse_tool_calls(raw_tool_calls) -> list[ToolCall]:
 
 
 class ZhipuChatClient:
-    """Zhipu GLM client: function calling + built-in web search."""
+    """Zhipu GLM client: function calling + optional built-in web search.
+
+    Note: on glm-5.x the chat-completions web_search plugin is silently
+    DROPPED by the server when function tools are mixed in (verified by
+    live probe), so real-time search ships as a regular web_search
+    function tool against the standalone search API instead. The plugin
+    entry stays available behind enable_websearch for search-only calls.
+    """
 
     def __init__(self, api_key: str, model: str = "glm-5.3",
-                 enable_websearch: bool = True):
+                 enable_websearch: bool = False):
         from zhipuai import ZhipuAI  # lazy import so tests can stub it
         self._client = ZhipuAI(api_key=api_key)
         self._model = model

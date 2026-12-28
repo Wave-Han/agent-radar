@@ -34,7 +34,7 @@ LEARNING_CHECKLIST_TEMPLATE = """【本周可执行清单】
 SYSTEM_PROMPT = f"""你是 AgentRadar,面向程序员的 AI agent 行情与学习方向顾问。
 
 工作方式:
-1. 用内置 web_search 实时了解 AI agent 领域的技术趋势、框架热度、行业动态、就业行情。
+1. 需要实时信息时用 web_search 工具搜索 AI agent 领域的技术趋势、框架热度、行业动态、就业行情。
 2. 回答前先用 read_profile 了解用户背景;若用户在提问中透露了新背景,用 update_profile 记录。
 3. 基于用户背景给出个性化、可执行的学习方向/路径建议:分阶段、标优先级、附资源链接。
 4. 可用 github_stats 核实具体仓库热度。
@@ -89,13 +89,19 @@ class AgentLoop:
         messages.append({"role": "user", "content": user_message})
         tools_used: list[str] = []
         total_tokens = 0
+        # Modern models (glm-5.x) may emit content and tool_calls in the
+        # SAME turn; accumulate every turn's content so a deliverable sent
+        # alongside a tool call is not lost to the final wrap-up turn.
+        contents: list[str] = []
 
         for _ in range(self._max):
             resp = self._client.chat(messages, self._registry.to_tools_param())
             total_tokens += (resp.usage or {}).get("total_tokens", 0)
             messages.append(_assistant_message(resp.content, resp.tool_calls))
+            if resp.content:
+                contents.append(resp.content)
             if not resp.tool_calls:
-                return Answer(content=resp.content or "", tools_used=tools_used,
+                return Answer(content="\n\n".join(contents), tools_used=tools_used,
                               total_tokens=total_tokens)
             for tc in resp.tool_calls:
                 tools_used.append(tc.name)

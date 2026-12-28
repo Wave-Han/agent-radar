@@ -56,6 +56,20 @@ def test_loop_recovers_when_model_calls_unregistered_tool():
     assert ans.content == "recovered"
 
 
+def test_run_keeps_content_emitted_alongside_tool_calls():
+    # glm-5.3 emits the deliverable and a tool call in the SAME turn,
+    # then a short wrap-up next turn; the deliverable must survive in
+    # the final answer instead of being overwritten by the wrap-up.
+    client = FakeClient([
+        _resp(content="【本周可执行清单】P0: 跑通 Demo",
+              tool_calls=[ToolCall(id="1", name="echo", arguments={})]),
+        _resp(content="已记录,随时告诉我进展。"),
+    ])
+    ans = AgentLoop(client, _echo_registry()).run("hi")
+    assert "本周可执行清单" in ans.content
+    assert "已记录" in ans.content
+
+
 def test_loop_caps_at_max_iterations():
     # Always requests a tool call -> never terminates naturally.
     forever = _resp(tool_calls=[ToolCall(id="1", name="echo", arguments={})])
