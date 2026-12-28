@@ -121,3 +121,32 @@ def test_trace_id_regex_rejects_traversal_variants():
     for bad in ["../x", "..\\x", "zzz", "abcd1234_20261228000000", ".."]:
         assert not _TRACE_ID_RE.fullmatch(bad), bad
     assert _TRACE_ID_RE.fullmatch("abcd1234-20261228000000")
+
+
+class _HistoryFakeOrch:
+    def __init__(self):
+        self.received = "unset"
+
+    def run_stream(self, message, history=None):
+        self.received = history
+        yield {"type": "route", "dim": "jobs"}
+        yield {"type": "done", "tools_used": []}
+
+
+def test_chat_passes_history_to_orchestrator():
+    orch = _HistoryFakeOrch()
+    app = TestClient(build_app(orch, _brief_fn))
+    payload = {"message": "hi",
+               "history": [{"role": "user", "content": "q1"},
+                            {"role": "assistant", "content": "a1"}]}
+    r = app.post("/chat", json=payload)
+    assert r.status_code == 200
+    assert orch.received == payload["history"]
+
+
+def test_chat_without_history_defaults_to_empty():
+    orch = _HistoryFakeOrch()
+    app = TestClient(build_app(orch, _brief_fn))
+    r = app.post("/chat", json={"message": "hi"})
+    assert r.status_code == 200  # old-style clients work unchanged
+    assert orch.received == []
