@@ -89,7 +89,8 @@ export function ChatPage() {
             {briefBusy ? "生成中…" : "周报"}
           </button>
           <button
-            className="rounded-md border border-border bg-surface px-3 py-2 font-mono text-sm text-text-dim transition-colors hover:border-down hover:text-down"
+            className="rounded-md border border-border bg-surface px-3 py-2 font-mono text-sm text-text-dim transition-colors hover:border-down hover:text-down disabled:opacity-50"
+            disabled={streaming}
             onClick={clear}
             title="清空会话历史"
           >

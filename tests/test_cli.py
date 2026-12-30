@@ -249,7 +249,7 @@ def test_build_ask_fn_none_without_env(monkeypatch):
     assert cli._build_ask_fn(cfg) is None
 
 
-def test_build_ask_fn_wraps_url_with_trailing_slash(monkeypatch):
+def test_build_ask_fn_passes_url_through(monkeypatch):
     monkeypatch.setenv("AGENT_RADAR_A2A_URL", "http://127.0.0.1:8001")
     from agent_radar.config import Config
 

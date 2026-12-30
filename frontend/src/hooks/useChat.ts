@@ -67,6 +67,11 @@ export function useChat() {
   );
 
   const clear = useCallback(() => {
+    // Guard: resetting mid-stream would orphan the running turn (ghost
+    // bubble from the next delta + history rewritten at stream end).
+    if (inFlight.current) {
+      return;
+    }
     // Clear BOTH storage and visible bubbles — clearing storage alone left
     // the screen showing context the model could no longer see.
     history.clear();

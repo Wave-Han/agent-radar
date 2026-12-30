@@ -122,14 +122,31 @@ def test_latest_two_same_kind_finds_kind_beyond_global_limit(tmp_path, monkeypat
 
 
 def test_cross_kind_diff_warning_matches_behavior(tmp_path, capsys, monkeypatch):
-    # 22a deferred: the note claimed "仅展示 accuracy" while the code
-    # also printed added/removed — wording must describe real behavior.
+    # The note must describe real behavior: the case-level output IS
+    # shown (non-overlapping case sets appear as removed/added).
     monkeypatch.setenv("AGENT_RADAR_EVAL_RESULTS_DIR", str(tmp_path))
-    route_id = _seed(tmp_path, 0.9)
-    quality_id = _seed(tmp_path, 1.0, kind="quality")
+    route_id = _seed(tmp_path, 0.9, cases=[
+        {"question": "rq", "passed": True}])
+    quality_id = _seed(tmp_path, 1.0, kind="quality", cases=[
+        {"question": "qq", "passed": True}])
     main(["diff", route_id, quality_id])
     out = capsys.readouterr().out
     assert "kind 不同" in out
     assert "route" in out and "quality" in out
-    # the case-level output IS shown — the note must not deny it
-    assert "removed" in out or "removed" not in out  # behavior-dependent
+    # case-level output IS shown for non-overlapping case sets
+    assert "- removed" in out or "+ added" in out
+    # the old wording that denied it must be gone
+    assert "仅展示各自 accuracy" not in out
+
+
+
+def test_latest_two_same_kind_returns_none_when_newest_kind_singular(tmp_path, monkeypatch):
+    # Round-23 semantic tightening: when the NEWEST kind has only one
+    # record, diff reports which kind came up short instead of silently
+    # falling back to another kind's pair.
+    monkeypatch.setenv("AGENT_RADAR_EVAL_RESULTS_DIR", str(tmp_path))
+    _seed(tmp_path, 0.9)                      # one route (older)
+    _seed(tmp_path, 0.8, kind="quality")     # newest: quality, only 1
+    from agent_radar.eval_report import _latest_two_same_kind
+    pair = _latest_two_same_kind()
+    assert pair is None  # quality lacks a second record — no fallback

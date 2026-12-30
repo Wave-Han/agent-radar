@@ -68,7 +68,10 @@ def cmd_diff(eval_ids: list[str]) -> None:
     else:
         pair = _latest_two_same_kind()
         if pair is None:
-            print("没有可对比的同 kind 记录(需要至少两次同 kind eval)。")
+            items = list_evals(limit=1, results_dir=_results_dir())
+            kind = items[0]["kind"] if items else "?"
+            print(f"{kind} kind 只有不足两次记录,无法对比"
+                  f"(最新 kind:{kind};需要至少两次同 kind eval)。")
             return
         a = load_eval(pair[0]["id"], results_dir=_results_dir())
         b = load_eval(pair[1]["id"], results_dir=_results_dir())

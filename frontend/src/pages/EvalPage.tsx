@@ -214,7 +214,9 @@ export function EvalPage() {
               <KindBadge kind={item.kind} />
               <span
                 className={`ml-2 ${
-                  item.accuracy >= (item.kind === "route" ? 0.9 : 0.7)
+                  (item.passed_threshold ??
+                    item.accuracy >=
+                      (item.kind === "route" ? 0.9 : 0.7))
                     ? "text-accent"
                     : "text-down"
                 }`}
@@ -228,7 +230,9 @@ export function EvalPage() {
       )}
       {diffing && emptyDiff && !pair && (
         <div className="mt-4 rounded-lg border border-border bg-surface px-4 py-3 font-mono text-xs text-text-dim">
-          该 kind 只有 {items.length} 条记录,至少需要两次同 kind eval 才能对比。
+          {items[0]?.kind} 只有
+          {items.filter((i) => i.kind === items[0]?.kind).length}{" "}
+          条记录,至少需要两次同 kind eval 才能对比。
         </div>
       )}
       {diffing && pair && <EvalDiffView a={pair[0]} b={pair[1]} />}

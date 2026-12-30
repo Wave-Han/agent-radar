@@ -29,7 +29,7 @@
 | 22a | minors 还债 | 19/20/21 轮终审遗留 13 项逐条 TDD | run.done 先于 done yield、未测量记 None、原子写+保留封顶、kind 过滤先于截断、尾部摘要+注入防护、空摘要降级 | 207 |
 | 22b | 前端翻新 | React+TS+Tailwind 三页(聊天/Traces/Eval)+ 4 JSON API + SPA 接线 + Docker/CI | token 化暗色终端、SSE 跨 chunk 缓冲、reducer 纯函数 TDD、SPA fallback + api 命名空间守卫 | 210 |
 | 22c | A2A 双向 | AgentCard+executor(服务端)+ ask_agent 工具(客户端)+ 回环演示 | Mount 尾斜杠语义、proto 类型实测校正(非教程 API)、asyncio.run 桥接、异常→FAILED 不悬死 | 226 |
-| 23 | minors 清债 | 22 系列 14 项挂账(A eval 报告/B 前端/C 存储/D 文档依赖)+ 3 项显式顺延 | kind 过滤先于截断全站贯彻、verdict 随列表传递、稳定 hook 身份、中断配对、prune 隔离、半成品 dist 降级 | 237 |
+| 23 | minors 清债 | 22 系列 14 项挂账(A eval 报告/B 前端/C 存储/D 文档依赖)+ 3 项显式顺延 | kind 过滤先于截断全站贯彻、verdict 随列表传递、稳定 hook 身份、中断配对、prune 隔离、半成品 dist 降级 | 238 |
 
 **第 18 轮质量 eval 轨迹(EDD 实战)**:47.1% → 76.5% → 100%(搜索全灭,降级撑分)→ 94.1% → **100%(实时数据)**。教训:①通过率合格 ≠ 能力合格(judge 给诚实降级打满分);②fake 与真实类协议形状不一致 = 集成缺口(lambda 全绿、client 对象全灭);③两层吞异常把接线错误伪装成"瞬时故障",误导诊断两轮——可观测性优先。
 
