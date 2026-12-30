@@ -1,0 +1,109 @@
+/** Pure reducer for the chat page: SSE events + fetch failures mapped to
+ * an append-only message list with a draft assistant message. */
+
+export interface ChatMessage {
+  role: "user" | "assistant";
+  content: string;
+  dim?: string;      // routing badge (assistant)
+  tools?: string[];  // tool call trace (assistant)
+  traceId?: string;  // trace detail link (assistant)
+  failed?: boolean;  // error-terminal turn
+}
+
+export type ChatAction =
+  | { type: "user"; text: string }
+  | { type: "route"; dim: string }
+  | { type: "delta"; content: string }
+  | { type: "tool"; name: string }
+  | { type: "done"; traceId?: string }
+  | { type: "error" }
+  | { type: "fetch_fail" };
+
+export interface ChatState {
+  messages: ChatMessage[];
+  streaming: boolean;
+}
+
+export function initialState(): ChatState {
+  return { messages: [], streaming: false };
+}
+
+function draft(messages: ChatMessage[]): ChatMessage[] {
+  const last = messages.at(-1);
+  if (last && last.role === "assistant" && last.failed === undefined) {
+    return messages;
+  }
+  return [...messages, { role: "assistant", content: "" }];
+}
+
+export function chatReducer(state: ChatState, action: ChatAction): ChatState {
+  switch (action.type) {
+    case "user": {
+      return {
+        ...state,
+        streaming: true,
+        messages: [
+          ...state.messages,
+          { role: "user", content: action.text },
+        ],
+      };
+    }
+    case "route": {
+      const messages = draft(state.messages);
+      const last = messages.at(-1)!;
+      return { ...state, messages: [...messages.slice(0, -1), { ...last, dim: action.dim }] };
+    }
+    case "delta": {
+      const messages = draft(state.messages);
+      const last = messages.at(-1)!;
+      return {
+        ...state,
+        messages: [...messages.slice(0, -1), { ...last, content: last.content + action.content }],
+      };
+    }
+    case "tool": {
+      const messages = draft(state.messages);
+      const last = messages.at(-1)!;
+      return {
+        ...state,
+        messages: [
+          ...messages.slice(0, -1),
+          { ...last, tools: [...(last.tools ?? []), action.name] },
+        ],
+      };
+    }
+    case "done": {
+      const messages = draft(state.messages);
+      const last = messages.at(-1)!;
+      return {
+        streaming: false,
+        messages: [
+          ...messages.slice(0, -1),
+          { ...last, traceId: action.traceId, failed: undefined },
+        ],
+      };
+    }
+    case "error": {
+      const messages = draft(state.messages);
+      const last = messages.at(-1)!;
+      return {
+        streaming: false,
+        messages: [
+          ...messages.slice(0, -1),
+          { ...last, failed: true, content: last.content || "(本轮失败)" },
+        ],
+      };
+    }
+    case "fetch_fail": {
+      // Roll back an unanswered user message (mirrors the 22a contract).
+      const last = state.messages.at(-1);
+      if (last && last.role === "user" && state.streaming) {
+        return {
+          streaming: false,
+          messages: state.messages.slice(0, -1),
+        };
+      }
+      return { ...state, streaming: false };
+    }
+  }
+}
