@@ -28,9 +28,24 @@ class ChatIn(BaseModel):
 
 
 def build_app(orchestrator, brief_fn, trace_dir: str = "traces",
-              eval_results_dir: str = "eval_results"):
-    """Build the FastAPI app with injected orchestrator + brief function."""
+              eval_results_dir: str = "eval_results",
+              a2a_base_url: str | None = None):
+    """Build the FastAPI app with injected orchestrator + brief function.
+
+    a2a_base_url: when set, mounts the A2A agent (card + JSON-RPC) at
+    /a2a — AgentRadar becomes discoverable and callable over A2A."""
     app = FastAPI(title="AgentRadar")
+
+    if a2a_base_url:
+        from agent_radar.a2a.server import build_a2a_app
+        # Starlette Mount only matches paths with a suffix after the
+        # prefix: the card's interface URL must carry the trailing "/"
+        # or the client's POST /a2a lands on the SPA catch-all (405).
+        base = (a2a_base_url if a2a_base_url.endswith("/")
+                else a2a_base_url + "/")
+        app.mount("/a2a", build_a2a_app(
+            lambda question: orchestrator.run(question).content,
+            base))
 
     # ── JSON API for the React frontend (round 22b) ─────────────────
 

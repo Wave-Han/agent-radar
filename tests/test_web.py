@@ -1,3 +1,4 @@
+import httpx
 from fastapi.testclient import TestClient
 
 from agent_radar.agent.loop import Answer
@@ -215,3 +216,62 @@ def test_spa_serves_bundled_assets():
     resp = TestClient(app).get(f"/assets/{some_asset.name}")
     assert resp.status_code == 200
     assert "javascript" in resp.headers["content-type"]
+
+
+def test_web_mounts_a2a_app(tmp_path):
+    # Review Focus 4: the /a2a mount must coexist with the SPA catch-all
+    # and JSON API on the same FastAPI app.
+    from a2a.types import Artifact
+
+    from agent_radar.a2a.server import build_a2a_app
+    from agent_radar.agent.tracing import TraceCollector
+
+    c = TraceCollector(trace_dir=str(tmp_path), name="run")
+    c.emit("run.start", "s", "", "run", {})
+    c.finish()
+    app = build_app(_FakeOrch(), _brief_fn2, trace_dir=str(tmp_path),
+                    eval_results_dir=str(tmp_path / "no-evals"),
+                    a2a_base_url="http://testserver/a2a")
+    client = TestClient(app)
+    card = client.get("/a2a/.well-known/agent-card.json")
+    assert card.status_code == 200, card.text
+    assert card.json()["name"] == "AgentRadar"
+    assert {s["id"] for s in card.json()["skills"]} == {
+        "trend", "jobs", "industry", "learning", "general"}
+    # mount does not shadow the SPA or the JSON API
+    assert client.get("/api/traces").status_code == 200
+    assert client.get("/evals").status_code == 200
+    # The A2A endpoint answers message/send through the REAL protocol
+    # (same client machinery as the loopback test, aimed at the full app).
+    import asyncio
+
+    from a2a.client import A2ACardResolver, ClientConfig, create_client
+    from a2a.helpers import new_text_message
+    from a2a.types import Role, SendMessageRequest
+
+    from agent_radar.a2a.server import extract_answer
+
+    async def ask() -> str:
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(
+            transport=transport, base_url="http://testserver"
+        ) as http:
+            resolver = A2ACardResolver(
+                httpx_client=http, base_url="http://testserver/a2a")
+            card = await resolver.get_agent_card()
+            a2a_client = await create_client(
+                agent=card, client_config=ClientConfig(
+                    streaming=False, httpx_client=http))
+            request = SendMessageRequest(
+                message=new_text_message("你好", role=Role.ROLE_USER))
+            answer = ""
+            async for chunk in a2a_client.send_message(request):
+                answer += extract_answer(chunk)
+            await a2a_client.close()
+        return answer
+
+    assert asyncio.run(ask()) == "回:你好"
+
+
+def _brief_fn2():
+    return "# 假周报"

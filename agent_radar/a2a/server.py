@@ -58,7 +58,9 @@ def build_agent_card(base_url: str) -> AgentCard:
         default_output_modes=["text/plain"],
         capabilities=AgentCapabilities(streaming=False),
         supported_interfaces=[
-            AgentInterface(protocol_binding="JSONRPC", url=base_url)
+            # protocol_version is REQUIRED by spec 1.0 field-presence rules.
+            AgentInterface(protocol_binding="JSONRPC", url=base_url,
+                            protocol_version="1.0")
         ],
         skills=skills,
     )
@@ -128,18 +130,22 @@ def build_a2a_app(answer_fn: Callable[[str], str], base_url: str) -> Starlette:
 def extract_answer(chunk: object) -> str:
     """Best-effort text extraction from an A2A response chunk.
 
-    Handles the two response shapes the SDK emits (Task with text
-    artifacts; plain Message) — anything else degrades to empty string
-    rather than raising."""
-    # Task form: artifacts -> parts
-    artifacts = getattr(chunk, "artifacts", None)
+    The SDK client yields StreamResponse objects wrapping a task; raw
+    Tasks and Messages also appear in tests. Unwrap task first, prefer
+    artifact text, fall back to message text — degrade to "" instead of
+    raising."""
+    inner = getattr(chunk, "task", chunk)  # StreamResponse -> task
+    artifacts = getattr(inner, "artifacts", None)
     for artifact in artifacts or []:
         for part in getattr(artifact, "parts", []) or []:
             text = _part_text(part)
             if text:
                 return text
-    # Message form
-    return _message_text(chunk) or ""
+    status = getattr(inner, "status", None)
+    message = getattr(status, "message", None) or getattr(inner, "message", None)
+    # Prefer an explicit status/message; otherwise `inner` may itself be a
+    # Message (tests, direct shapes) whose parts carry the text.
+    return _message_text(message) if message is not None else _message_text(inner)
 
 
 def _part_text(part: object) -> str:
