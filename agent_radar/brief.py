@@ -39,6 +39,9 @@ def generate_brief(client, registry, max_iterations: int = 8,
             )
             ans: Answer = expert.run(_BRIEF_QUESTION.format(title=title))
             sections.append(f"## {title}\n\n{ans.content}")
+        if collector:
+            collector.emit("run.done", run_span, "", "brief",
+                           {"sections": len(sections)})
     finally:
         if collector:
             collector.finish()

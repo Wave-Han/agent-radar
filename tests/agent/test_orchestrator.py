@@ -310,3 +310,22 @@ def test_run_stream_done_event_carries_trace_id(tmp_path):
     assert trace is not None
     kinds = [e["event"] for e in trace["events"]]
     assert "run.start" in kinds and "route.done" in kinds
+
+
+def test_early_stopped_stream_still_records_run_done(tmp_path):
+    # run.done must be emitted BEFORE the done event is yielded, so a
+    # consumer that stops at done (web UI, tests) still gets a complete
+    # trace; explicit close() then writes the file immediately.
+    orch = Orchestrator(_StreamRouteClient("jobs"), _full_registry(),
+                        trace_dir=str(tmp_path))
+    it = orch.run_stream("问题")
+    trace_id = None
+    for ev in it:
+        if ev["type"] == "done":
+            trace_id = ev["trace_id"]
+            break
+    it.close()
+    trace = load_trace(str(tmp_path), trace_id)
+    kinds = [e["event"] for e in trace["events"]]
+    assert "run.done" in kinds
+    assert "expert.start" in kinds

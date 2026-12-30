@@ -197,7 +197,7 @@ class AgentLoop:
             self._emit("turn.done", turn_span, expert_span, f"turn-{i + 1}",
                        {"content_len": len("".join(content_parts)),
                         "tool_calls": [tc["name"] for tc in (tool_calls or [])],
-                        "tokens": 0})
+                        "tokens": None})  # None = unmeasured in stream mode
             if not tool_calls:
                 yield {"type": "done", "tools_used": tools_used}
                 return

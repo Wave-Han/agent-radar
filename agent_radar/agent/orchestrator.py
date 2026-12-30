@@ -134,12 +134,13 @@ class Orchestrator:
             yield {"type": "route", "dim": dim}
             expert = self._build_expert(dim, on_event)
             for event in expert.run_stream(user_message, history=history):
+                # run.done is emitted BEFORE yielding done so consumers
+                # that stop at done (web UI) still get a complete trace.
                 if event["type"] == "done" and collector is not None:
+                    collector.emit("run.done", run_span, "", "orchestrator.run",
+                                   {"content_len": None, "total_tokens": None})
                     event["trace_id"] = collector.trace_id
                 yield event
-            if collector is not None:
-                collector.emit("run.done", run_span, "", "orchestrator.run",
-                               {"content_len": 0, "total_tokens": 0})
         finally:
             if collector is not None:
                 collector.finish()

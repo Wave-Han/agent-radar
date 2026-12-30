@@ -204,12 +204,18 @@ def build_app(orchestrator, brief_fn, trace_dir: str = "traces"):
     @app.post("/chat")
     def chat(chat_in: ChatIn):
         def gen():
+            # Explicitly close the traced stream: its finally block writes
+            # the trace file, which GC-only close would delay past the
+            # point a client cared.
+            it = orchestrator.run_stream(chat_in.message,
+                                        history=chat_in.history)
             try:
-                for ev in orchestrator.run_stream(chat_in.message,
-                                                   history=chat_in.history):
+                for ev in it:
                     yield f"data: {json.dumps(ev, ensure_ascii=False)}\n\n"
             except Exception as e:  # noqa: BLE001 - surface as an SSE error event
                 yield f"data: {json.dumps({'type': 'error', 'message': str(e)}, ensure_ascii=False)}\n\n"
+            finally:
+                it.close()
             yield "data: [DONE]\n\n"
 
         return StreamingResponse(gen(), media_type="text/event-stream")
@@ -242,7 +248,9 @@ def main():
                               searcher=ZhipuSearchClient(config.zhipu_api_key))
     orchestrator = Orchestrator(client, registry, max_iterations=config.max_iterations,
                                trace_dir="traces")
-    brief_fn = lambda: generate_brief(client, registry, max_iterations=config.max_iterations)
+    brief_fn = lambda: generate_brief(client, registry,
+                                      max_iterations=config.max_iterations,
+                                      trace_dir="traces")
     app = build_app(orchestrator, brief_fn)
     import os
     host = os.environ.get("AGENT_RADAR_HOST", "127.0.0.1")

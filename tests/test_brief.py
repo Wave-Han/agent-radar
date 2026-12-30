@@ -88,3 +88,14 @@ def test_generate_brief_traces_each_expert(tmp_path):
     trace = load_trace(str(tmp_path), files[0].stem)
     names = [e["name"] for e in trace["events"] if e["event"] == "expert.start"]
     assert names == ["expert:trend", "expert:jobs", "expert:industry"]
+
+
+def test_generate_brief_records_run_done(tmp_path):
+    from agent_radar.agent.tracing import load_trace
+
+    client = _SectionClient()
+    generate_brief(client, _full_registry(), trace_dir=str(tmp_path))
+    files = sorted(tmp_path.glob("*.jsonl"))
+    trace = load_trace(str(tmp_path), files[0].stem)
+    kinds = [e["event"] for e in trace["events"]]
+    assert "run.done" in kinds
