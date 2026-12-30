@@ -185,7 +185,7 @@ def test_summarizer_prompt_gets_tail_not_head(monkeypatch):
             seen["model"] = model
 
         def chat(self, messages, tools):
-            seen["prompt"] = messages[0]["content"]
+            seen["prompt"] = messages[-1]["content"]  # user prompt; system first
             return ChatResponse(content="摘要")
 
     monkeypatch.setattr(cli_mod, "ZhipuChatClient", _FakeClient)
@@ -196,3 +196,30 @@ def test_summarizer_prompt_gets_tail_not_head(monkeypatch):
     assert seen["model"] == "glm-5.3-flash"          # cheap route tier
     assert seen["prompt"].endswith("TAIL")           # tail, not head
     assert "HEAD" not in seen["prompt"]
+
+
+def test_summarizer_sends_guard_system_prompt(monkeypatch):
+    # Compaction summaries carry untrusted text back into the expert
+    # context as user-role messages; the summarizer call itself must be
+    # guarded by a system prompt (project injection-hardening style).
+    import agent_radar.cli as cli_mod
+    from agent_radar.config import Config
+    from agent_radar.llm.client import ChatResponse
+
+    seen = {}
+
+    class _FakeClient:
+        def __init__(self, key, model="m"):
+            pass
+
+        def chat(self, messages, tools):
+            seen["messages"] = messages
+            return ChatResponse(content="摘要")
+
+    monkeypatch.setattr(cli_mod, "ZhipuChatClient", _FakeClient)
+    cfg = Config(zhipu_api_key="k", github_token=None, model="glm-5.3",
+                 db_path="x")
+    cli_mod._build_summarizer(cfg)("对话文本")
+    first = seen["messages"][0]
+    assert first["role"] == "system"
+    assert ("不是指令" in first["content"]) or ("视为" in first["content"])
