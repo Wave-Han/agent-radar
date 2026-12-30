@@ -1,5 +1,6 @@
 import { Link, Route, Routes } from "react-router-dom";
 import { ChatPage } from "./pages/ChatPage";
+import { TracesPage } from "./pages/TracesPage";
 
 export default function App() {
   return (
@@ -22,14 +23,7 @@ export default function App() {
       </header>
       <Routes>
         <Route path="/" element={<ChatPage />} />
-        <Route
-          path="/traces"
-          element={
-            <div className="px-6 py-6 font-mono text-sm text-text-dim">
-              Traces 页建设中(T4)
-            </div>
-          }
-        />
+        <Route path="/traces" element={<TracesPage />} />
         <Route
           path="/evals"
           element={
