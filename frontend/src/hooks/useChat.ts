@@ -20,7 +20,7 @@ export function useChat() {
       inFlight.current = true;
       dispatch({ type: "user", text: message });
       let assistant = "";
-      let errored = false;
+      let errored: { message?: string; traceId?: string } | undefined;
       try {
         const resp = await fetch("/chat", {
           method: "POST",
@@ -43,7 +43,7 @@ export function useChat() {
           } else if (ev.type === "tool") {
             dispatch({ type: "tool", name: ev.name });
           } else if (ev.type === "error") {
-            errored = true;
+            errored = { message: ev.message, traceId: ev.trace_id };
           } else if (ev.type === "done") {
             dispatch({ type: "done", traceId: ev.trace_id });
           }

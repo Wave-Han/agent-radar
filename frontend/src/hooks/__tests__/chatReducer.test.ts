@@ -58,3 +58,22 @@ test("message view type is stable for history payload", () => {
   const m: ChatMessage = { role: "user", content: "x" };
   expect(m.role).toBe("user");
 });
+
+
+test("error carries server message and trace id (visibility contract)", () => {
+  // Round-22b review finding: the SSE error terminal carries a message
+  // (why: 429 / max-iterations / network) and a trace_id since round 22a —
+  // silently dropping both is a never-swallow-errors violation.
+  let s = chatReducer(initialState(), { type: "user", text: "q" });
+  s = chatReducer(s, { type: "delta", content: "半截" });
+  s = chatReducer(s, {
+    type: "error",
+    message: "达到最大推理轮数",
+    traceId: "ab12cd34-20261230000000",
+  });
+  const m = s.messages[1];
+  expect(m.failed).toBe(true);
+  expect(m.error).toBe("达到最大推理轮数");
+  expect(m.traceId).toBe("ab12cd34-20261230000000");
+  expect(m.content).toContain("半截"); // partial content preserved
+});

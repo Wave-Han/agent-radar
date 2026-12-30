@@ -8,6 +8,7 @@ export interface ChatMessage {
   tools?: string[];  // tool call trace (assistant)
   traceId?: string;  // trace detail link (assistant)
   failed?: boolean;  // error-terminal turn
+  error?: string;    // server-side failure reason, when provided
 }
 
 export type ChatAction =
@@ -16,7 +17,7 @@ export type ChatAction =
   | { type: "delta"; content: string }
   | { type: "tool"; name: string }
   | { type: "done"; traceId?: string }
-  | { type: "error" }
+  | { type: "error"; message?: string; traceId?: string }
   | { type: "fetch_fail" };
 
 export interface ChatState {
@@ -90,7 +91,13 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
         streaming: false,
         messages: [
           ...messages.slice(0, -1),
-          { ...last, failed: true, content: last.content || "(本轮失败)" },
+          {
+            ...last,
+            failed: true,
+            content: last.content || "(本轮失败)",
+            error: action.message,
+            traceId: action.traceId ?? last.traceId,
+          },
         ],
       };
     }

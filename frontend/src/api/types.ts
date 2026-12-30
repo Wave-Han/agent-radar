@@ -58,5 +58,5 @@ export type ChatEvent =
   | { type: "route"; dim: string }
   | { type: "delta"; content: string }
   | { type: "tool"; name: string }
-  | { type: "error"; message: string }
+  | { type: "error"; message: string; trace_id?: string }
   | { type: "done"; tools_used: string[]; trace_id?: string };

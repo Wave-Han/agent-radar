@@ -31,6 +31,11 @@ export function ChatBubble({ message }: ChatBubbleProps) {
       >
         {message.content}
       </div>
+      {message.failed && message.error && (
+        <div className="max-w-[85%] rounded-lg border border-down/40 bg-down/5 px-4 py-2 font-mono text-xs text-down">
+          ⚠ {message.error}
+        </div>
+      )}
       {message.tools && message.tools.length > 0 && (
         <div className="font-mono text-xs text-text-dim">
           工具: {message.tools.join(", ")}

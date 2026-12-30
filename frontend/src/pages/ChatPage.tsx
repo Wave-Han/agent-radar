@@ -1,10 +1,18 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useChat } from "../hooks/useChat";
 import { ChatBubble } from "../components/ChatBubble";
 import { postBrief } from "../api/client";
 
 export function ChatPage() {
   const { messages, streaming, send, clear } = useChat();
+  const listRef = useRef<HTMLDivElement>(null);
+
+  // Auto-scroll: streaming tokens arriving below the fold are invisible
+  // without this — the product's core content is long answers.
+  useEffect(() => {
+    const el = listRef.current;
+    (el && (el.scrollTop = el.scrollHeight));
+  }, [messages]);
   const [draft, setDraft] = useState("");
   const [brief, setBrief] = useState<string | null>(null);
   const [briefBusy, setBriefBusy] = useState(false);
@@ -31,7 +39,7 @@ export function ChatPage() {
 
   return (
     <div className="mx-auto flex h-[calc(100vh-64px)] max-w-3xl flex-col">
-      <div className="flex-1 space-y-4 overflow-y-auto px-4 py-6">
+      <div ref={listRef} className="flex-1 space-y-4 overflow-y-auto px-4 py-6">
         {messages.length === 0 && (
           <div className="mt-16 text-center font-mono text-sm text-text-dim">
             提问开始,例如:「LangChain 和 AutoGen 哪个更值得学?」
