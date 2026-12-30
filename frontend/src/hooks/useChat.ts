@@ -54,6 +54,11 @@ export function useChat() {
         history.appendPair(message, assistant || (errored ? "(本轮失败)" : ""));
       } catch {
         dispatch({ type: "fetch_fail" });
+        // Mid-stream interruption: pair the partial answer so history
+        // stays aligned (the reducer marked the draft failed).
+        if (assistant) {
+          history.appendPair(message, assistant);
+        }
       } finally {
         inFlight.current = false;
       }
@@ -62,7 +67,10 @@ export function useChat() {
   );
 
   const clear = useCallback(() => {
+    // Clear BOTH storage and visible bubbles — clearing storage alone left
+    // the screen showing context the model could no longer see.
     history.clear();
+    dispatch({ type: "reset" });
   }, [history]);
 
   return {

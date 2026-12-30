@@ -18,7 +18,8 @@ export type ChatAction =
   | { type: "tool"; name: string }
   | { type: "done"; traceId?: string }
   | { type: "error"; message?: string; traceId?: string }
-  | { type: "fetch_fail" };
+  | { type: "fetch_fail" }
+  | { type: "reset" };
 
 export interface ChatState {
   messages: ChatMessage[];
@@ -110,7 +111,21 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
           messages: state.messages.slice(0, -1),
         };
       }
+      // Interrupted mid-stream: keep the partial as a MARKED-FAILED turn —
+      // never a silently-truncated bubble that looks complete.
+      if (last && last.role === "assistant" && state.streaming) {
+        return {
+          streaming: false,
+          messages: [
+            ...state.messages.slice(0, -1),
+            { ...last, failed: true, content: last.content || "(连接中断)" },
+          ],
+        };
+      }
       return { ...state, streaming: false };
+    }
+    case "reset": {
+      return initialState();
     }
   }
 }

@@ -116,6 +116,7 @@ export function EvalPage() {
   const diffing = params.get("diff") === "1";
   const [detail, setDetail] = useState<EvalRecord | null>(null);
   const [pair, setPair] = useState<[EvalRecord, EvalRecord] | null>(null);
+  const [emptyDiff, setEmptyDiff] = useState(false);
 
   useEffect(() => {
     let alive = true;
@@ -133,6 +134,7 @@ export function EvalPage() {
     let alive = true;
     setDetail(null);
     setPair(null);
+    setEmptyDiff(false);
     if (!items) {
       return;
     }
@@ -145,6 +147,10 @@ export function EvalPage() {
         Promise.all([getEval(same[1].id), getEval(same[0].id)])
           .then(([a, b]) => alive && setPair([a, b]))
           .catch(() => alive && setFailed(true));
+      } else {
+        // 22b deferred: fewer than 2 same-kind records used to render a
+        // silent blank page — say so instead.
+        setEmptyDiff(true);
       }
       return;
     }
@@ -218,6 +224,11 @@ export function EvalPage() {
               <span className="ml-2 text-text-dim">{item.timestamp}</span>
             </button>
           ))}
+        </div>
+      )}
+      {diffing && emptyDiff && !pair && (
+        <div className="mt-4 rounded-lg border border-border bg-surface px-4 py-3 font-mono text-xs text-text-dim">
+          该 kind 只有 {items.length} 条记录,至少需要两次同 kind eval 才能对比。
         </div>
       )}
       {diffing && pair && <EvalDiffView a={pair[0]} b={pair[1]} />}
