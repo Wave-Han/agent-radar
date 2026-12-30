@@ -1,7 +1,7 @@
 # AgentRadar
 
 ![CI](https://github.com/Wave-Han/agent-radar/actions/workflows/ci.yml/badge.svg)
-![Tests](https://img.shields.io/badge/tests-210%20passed-brightgreen)
+![Tests](https://img.shields.io/badge/tests-226%20passed-brightgreen)
 ![Python](https://img.shields.io/badge/python-3.11%2B-blue)
 
 对话式 AI agent:实时追踪 AI agent 领域的**行情与趋势**(技术生态 / 就业 / 行业动态),并基于你的个人画像给出**强个性化学习方向**建议。
@@ -54,6 +54,13 @@ python -m agent_radar.web
 
 - 默认用**智谱 GLM-5.3**(专家)/ **GLM-5.3-Flash**(路由分层),实时搜索以 `web_search` 函数工具形式提供(智谱独立搜索 API)。
 - 在 `.env` 配置 `DEEPSEEK_API_KEY` 后,GLM 调用失败(429 / 余额 / 网络)会**自动切换 DeepSeek** 兜底,会话内继续;`web_search` 等全部工具在兜底下依然可用。
+
+## A2A 协议(agent 间互操作)
+
+- **服务端**:AgentRadar 本身是一个标准 A2A agent——五维专家注册为 skills,`python -m agent_radar.a2a_server` 独立运行(默认 8001,卡片在 `.well-known/agent-card.json`),或由 Web 挂载于 `/a2a`;任何 A2A 客户端可发现并咨询
+- **客户端**:`.env` 配置 `AGENT_RADAR_A2A_URL=<agent 地址>` 后,`ask_agent` 工具可用——学习/通用专家可咨询任意外部 A2A agent
+- **回环演示**:`python -m agent_radar.a2a.demo "问题"`——进程内完整协议往返(card 解析→message/send→应答提取),已实测带实时数据的全链路
+- 与 MCP(工具协议,7 工具)构成**双协议**完整叙事
 
 ## 测试
 
