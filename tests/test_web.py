@@ -287,3 +287,17 @@ def test_a2a_mount_url_from_env(monkeypatch):
     monkeypatch.setenv("AGENT_RADAR_A2A_PUBLIC_URL",
                         "http://127.0.0.1:8001/")
     assert _a2a_mount_url() == "http://127.0.0.1:8001/"
+
+
+def test_half_built_dist_falls_back_to_hint(tmp_path, monkeypatch):
+    # 22b deferred: dist/ existing WITHOUT assets/ crashed build_app at
+    # the StaticFiles mount — a half-built checkout must degrade to the
+    # hint route instead.
+    import agent_radar.web as web_mod
+
+    monkeypatch.setattr(web_mod, "_frontend_dist",
+                        lambda: tmp_path)  # exists, no assets inside
+    app = build_app(_FakeOrch(), _brief_fn2)
+    client = TestClient(app)
+    assert client.get("/").status_code == 200
+    assert client.get("/api/traces").status_code == 200  # API alive

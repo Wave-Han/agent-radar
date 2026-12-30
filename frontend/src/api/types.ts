@@ -51,6 +51,7 @@ export interface EvalListItem {
   kind: string;
   timestamp: string;
   accuracy: number;
+  passed_threshold?: boolean;  // verdict from the backend record
 }
 
 /** SSE events emitted by POST /chat. */

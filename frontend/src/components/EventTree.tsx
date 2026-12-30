@@ -6,10 +6,17 @@ interface EventTreeProps {
   events: TraceEvent[];
 }
 
+function fmtValue(v: unknown): string {
+  // Objects used to render as "[object Object]" — serialize, then clip.
+  return typeof v === "object" && v !== null
+    ? JSON.stringify(v).slice(0, 80)
+    : String(v).slice(0, 80);
+}
+
 function dataPreview(data: Record<string, unknown>): string {
   const parts = Object.entries(data)
     .slice(0, 4)
-    .map(([k, v]) => `${k}=${String(v).slice(0, 80)}`);
+    .map(([k, v]) => `${k}=${fmtValue(v)}`);
   return parts.join("  ");
 }
 
@@ -20,7 +27,7 @@ function EventRow({ ev, depth }: { ev: TraceEvent; depth: number }) {
   const hasMore = Boolean(ev.data && Object.keys(ev.data).length > 0);
   return (
     <div
-      className="flex cursor-pointer items-baseline gap-2 rounded px-2 py-1 hover:bg-surface-2"
+      className="relative flex cursor-pointer items-baseline gap-2 rounded px-2 py-1 hover:bg-surface-2"
       style={{ marginLeft: `${depth * 24}px` }}
       onClick={() => hasMore && setOpen(!open)}
       role={hasMore ? "button" : undefined}
@@ -50,7 +57,7 @@ function EventRow({ ev, depth }: { ev: TraceEvent; depth: number }) {
         </span>
       )}
       {open && (
-        <pre className="absolute left-40 z-10 max-w-xl overflow-x-auto rounded border border-border bg-surface p-3 font-mono text-xs text-text-dim">
+        <pre className="absolute left-full top-0 z-10 ml-2 max-w-xl overflow-x-auto rounded border border-border bg-surface p-3 font-mono text-xs text-text-dim">
           {JSON.stringify(ev.data, null, 2)}
         </pre>
       )}

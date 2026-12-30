@@ -77,3 +77,22 @@ test("error carries server message and trace id (visibility contract)", () => {
   expect(m.traceId).toBe("ab12cd34-20261230000000");
   expect(m.content).toContain("半截"); // partial content preserved
 });
+
+
+test("reset clears messages and stops streaming", () => {
+  let s = chatReducer(initialState(), { type: "user", text: "q" });
+  s = chatReducer(s, { type: "reset" });
+  expect(s.messages).toHaveLength(0);
+  expect(s.streaming).toBe(false);
+});
+
+test("fetch_fail mid-stream marks the draft failed, not a clean bubble", () => {
+  // 22b deferred trio: an interrupted stream must leave a marked-failed
+  // partial (never a silently-truncated bubble that looks complete).
+  let s = chatReducer(initialState(), { type: "user", text: "q" });
+  s = chatReducer(s, { type: "delta", content: "半截回答" });
+  s = chatReducer(s, { type: "fetch_fail" });
+  expect(s.messages).toHaveLength(2);
+  expect(s.messages[1].failed).toBe(true);
+  expect(s.messages[1].content).toContain("半截回答");
+});

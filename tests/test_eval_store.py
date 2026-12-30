@@ -121,3 +121,19 @@ def test_retention_caps_trace_files(tmp_path):
         c.finish()
     files = list(tmp_path.glob("*.jsonl"))
     assert len(files) <= tracing.MAX_TRACE_FILES
+
+
+def test_list_evals_returns_passed_threshold(tmp_path):
+    # 22b deferred: frontend PASS/FAIL colors hardcode 0.9/0.7 while the
+    # backend thresholds are env-overridable — list items must carry the
+    # verdict.
+    save_eval("route", {"accuracy": 0.5, "cases": []}, models={},
+              thresholds={"route": 0.9, "quality": 0.7},
+              results_dir=str(tmp_path))
+    items = list_evals(results_dir=str(tmp_path))
+    assert items[0]["passed_threshold"] is False
+    save_eval("route", {"accuracy": 0.95, "cases": []}, models={},
+              thresholds={"route": 0.9, "quality": 0.7},
+              results_dir=str(tmp_path))
+    items = list_evals(results_dir=str(tmp_path))
+    assert items[0]["passed_threshold"] is True  # newest first
