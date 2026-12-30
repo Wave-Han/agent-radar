@@ -26,6 +26,7 @@
 | 19 | 可观测性 | trace 全链路(事件回调 DI→JSONL 落盘→web /traces + CLI 摘要) | 扁平事件+父子 span、并发加锁、隐私裁剪、partial-trace finally、路径注入防护 | 161 |
 | 20 | eval 门禁 | eval 落盘(eval_store)+ diff 报告 + gate 阈值 + Actions workflow_dispatch | 结果可追溯替代记忆、question 对齐 diff、红牌 exit code、`pytest|tail` 吞退出码重演 | 179 |
 | 21 | 上下文工程 | ConversationHistory(累积+预算压缩+机械降级)+ REPL/web 接线 | 调用方持有(orchestrator 零改动)、保近压远摘要、summarizer 注入便宜模型层、失败永不炸 REPL | 193 |
+| 22a | minors 还债 | 19/20/21 轮终审遗留 13 项逐条 TDD | run.done 先于 done yield、未测量记 None、原子写+保留封顶、kind 过滤先于截断、尾部摘要+注入防护、空摘要降级 | 207 |
 
 **第 18 轮质量 eval 轨迹(EDD 实战)**:47.1% → 76.5% → 100%(搜索全灭,降级撑分)→ 94.1% → **100%(实时数据)**。教训:①通过率合格 ≠ 能力合格(judge 给诚实降级打满分);②fake 与真实类协议形状不一致 = 集成缺口(lambda 全绿、client 对象全灭);③两层吞异常把接线错误伪装成"瞬时故障",误导诊断两轮——可观测性优先。
 

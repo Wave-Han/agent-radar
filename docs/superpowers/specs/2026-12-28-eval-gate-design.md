@@ -1,7 +1,7 @@
 # Eval 回归门禁设计文档
 
 - 日期: 2026-12-28
-- 状态: Implemented
+- 状态: Implemented(实现后同步:排序字段、文件名前缀、quality case 级 passed 派生)
 - 关联: learning-map 第 20 轮;消费第 19 轮 tracing 的"可观测"思路延伸到 eval 结果
 
 ## 1. 背景
@@ -31,7 +31,8 @@
 **`agent_radar/eval_store.py`(新)**
 
 - `EVAL_RESULTS_DIR = "eval_results"`(gitignore;CI 上传为 artifact)
-- `save_eval(kind: str, summary: dict, models: dict, thresholds: dict, results_dir=...) -> str`:写 `<dir>/eval-<id>.json`,id 格式 `{kind}-{uuid8}-{ts}`;返回 id
+- `save_eval(kind: str, summary: dict, models: dict, thresholds: dict, results_dir=...) -> str`:写 `<dir>/{kind}-{uuid8}-{ts14}.json`(实现裁定:无统一 eval- 前缀);返回 id
+  - 记录含排序字段 `epoch`(wall-clock float)与 `seq`(进程内单调号,Windows time.time() 15.6ms 粒度的 tie-break)
 - `load_eval(id) / list_evals(limit=50, results_dir=...) -> list[dict]`(新→旧,含 id/kind/timestamp/accuracy)
 - `diff_evals(a: dict, b: dict) -> dict`:case 级对比(`question` 对齐;passed 变化列出;新增/移除 case 标注;总分变化)
 - `gate(latest: dict) -> bool`:accuracy ≥ thresholds[kind],不达标返回 False
@@ -44,6 +45,7 @@
   "kind": "route",            // route | quality
   "timestamp": "...",
   "models": {"model": "glm-5.3", "route_model": "...", "deepseek_model": "..."},
+  "epoch": 1798459102.7, "seq": 42,  # ordering keys (implementation)
   "thresholds": {"route": 0.9, "quality": 0.7},
   "accuracy": 1.0,
   "passed_threshold": true,
