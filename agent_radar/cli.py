@@ -1,4 +1,5 @@
 """CLI REPL: wiring, first-run profile onboarding, conversation loop."""
+import asyncio
 from agent_radar.agent.conversation import ConversationHistory
 from agent_radar.agent.orchestrator import Orchestrator
 from agent_radar.agent.registry import ToolRegistry
@@ -6,6 +7,7 @@ from agent_radar.agent.tools import github_stats as gh_tool
 from agent_radar.agent.tools import kb as kb_tool
 from agent_radar.agent.tools import memory as memory_tool
 from agent_radar.agent.tools import profile as profile_tool
+from agent_radar.agent.tools import ask_agent as ask_tool
 from agent_radar.agent.tools import web_search as ws_tool
 from agent_radar.config import Config, ensure_utf8_stdout, load_config
 from agent_radar.data.github_client import GitHubClient
@@ -21,7 +23,7 @@ from agent_radar.store.profile import load_profile, patch_profile
 
 
 def build_registry(conn, github: GitHubClient, embedder=None,
-                   searcher=None) -> ToolRegistry:
+                   searcher=None, ask_fn=None) -> ToolRegistry:
     reg = ToolRegistry()
     reg.register(gh_tool.SPEC, gh_tool.make_tool(github))
     reg.register(profile_tool.READ_SPEC, profile_tool.make_read_tool(conn))
@@ -33,6 +35,10 @@ def build_registry(conn, github: GitHubClient, embedder=None,
         # Real-time search as a first-class function tool; without a
         # searcher the agent degrades gracefully (no live data).
         reg.register(ws_tool.SPEC, ws_tool.make_tool(searcher))
+    if ask_fn is not None:
+        # External A2A consultation; without a configured agent URL the
+        # tool is not registered (same graceful-degrade pattern).
+        reg.register(ask_tool.SPEC, ask_tool.make_tool(ask_fn))
     return reg
 
 
@@ -120,6 +126,58 @@ def _build_summarizer(config: Config):
     return summarize
 
 
+async def _a2a_ask(question: str, agent_url: str) -> str:
+    """Send a question to an external A2A agent; return its full answer.
+
+    Uses the official a2a-sdk client (card resolution, message/send);
+    network failures raise to the tool layer's error observation."""
+    import httpx
+
+    from a2a.client import A2ACardResolver, ClientConfig, create_client
+    from a2a.helpers import new_text_message
+    from a2a.types import Role, SendMessageRequest
+
+    from agent_radar.a2a.server import extract_answer
+
+    base_url = agent_url if agent_url.endswith("/") else agent_url + "/"
+    async with httpx.AsyncClient(base_url=base_url) as http:
+        resolver = A2ACardResolver(httpx_client=http, base_url=base_url)
+        card = await resolver.get_agent_card()
+        client = await create_client(
+            agent=card,
+            client_config=ClientConfig(streaming=False, httpx_client=http))
+        request = SendMessageRequest(
+            message=new_text_message(question, role=Role.ROLE_USER))
+        answer = ""
+        async for chunk in client.send_message(request):
+            answer += extract_answer(chunk)
+        await client.close()
+    return answer
+
+
+def _build_ask_fn(config: Config):
+    """ask_fn for the ask_agent tool: A2A consultation over the wire.
+
+    None when AGENT_RADAR_A2A_URL is unset (tool not registered)."""
+    import os
+
+    base = os.environ.get("AGENT_RADAR_A2A_URL")
+    if not base or not config.zhipu_api_key:
+        return None
+
+    def ask(question: str, agent_url: str | None = None) -> str:
+        target = agent_url or base
+        # Starlette mounts only match paths with a suffix after the
+        # prefix: the trailing "/" is required or POST /a2a 405s.
+        if not target.endswith("/"):
+            target += "/"
+        # Bridge the async a2a-sdk client into the sync tool layer; one
+        # new event loop per call (tool-call frequency is low).
+        return asyncio.run(_a2a_ask(question, target))
+
+    return ask
+
+
 def run_repl_turn(loop, history, user: str):
     """One conversational REPL turn: run with the history view, print the
     answer + summary line, and thread the pair into history (compaction
@@ -163,7 +221,8 @@ def main(config: Config | None = None) -> None:
     embedder = ZhipuEmbeddingClient(config.zhipu_api_key)
     searcher = ZhipuSearchClient(config.zhipu_api_key)
     registry = build_registry(
-        conn, GitHubClient(token=config.github_token), embedder, searcher
+        conn, GitHubClient(token=config.github_token), embedder, searcher,
+        ask_fn=_build_ask_fn(config),
     )
     route_client = None
     if config.route_model and config.route_model != config.model:

@@ -28,6 +28,7 @@
 | 21 | 上下文工程 | ConversationHistory(累积+预算压缩+机械降级)+ REPL/web 接线 | 调用方持有(orchestrator 零改动)、保近压远摘要、summarizer 注入便宜模型层、失败永不炸 REPL | 193 |
 | 22a | minors 还债 | 19/20/21 轮终审遗留 13 项逐条 TDD | run.done 先于 done yield、未测量记 None、原子写+保留封顶、kind 过滤先于截断、尾部摘要+注入防护、空摘要降级 | 207 |
 | 22b | 前端翻新 | React+TS+Tailwind 三页(聊天/Traces/Eval)+ 4 JSON API + SPA 接线 + Docker/CI | token 化暗色终端、SSE 跨 chunk 缓冲、reducer 纯函数 TDD、SPA fallback + api 命名空间守卫 | 210 |
+| 22c | A2A 双向 | AgentCard+executor(服务端)+ ask_agent 工具(客户端)+ 回环演示 | Mount 尾斜杠语义、proto 类型实测校正(非教程 API)、asyncio.run 桥接、异常→FAILED 不悬死 | 226 |
 
 **第 18 轮质量 eval 轨迹(EDD 实战)**:47.1% → 76.5% → 100%(搜索全灭,降级撑分)→ 94.1% → **100%(实时数据)**。教训:①通过率合格 ≠ 能力合格(judge 给诚实降级打满分);②fake 与真实类协议形状不一致 = 集成缺口(lambda 全绿、client 对象全灭);③两层吞异常把接线错误伪装成"瞬时故障",误导诊断两轮——可观测性优先。
 

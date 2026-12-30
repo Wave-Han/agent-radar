@@ -31,7 +31,7 @@ def _full_registry():
     reg = ToolRegistry()
     for name in ["github_stats", "search_docs", "read_profile",
                  "update_profile", "read_memory", "write_memory",
-                 "web_search"]:
+                 "web_search", "ask_agent"]:
         reg.register({"type": "function", "function": {
             "name": name, "parameters": {"type": "object", "properties": {}}}},
             lambda **kw: "ok")
