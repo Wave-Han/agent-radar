@@ -150,3 +150,58 @@ def test_chat_without_history_defaults_to_empty():
     r = app.post("/chat", json={"message": "hi"})
     assert r.status_code == 200  # old-style clients work unchanged
     assert orch.received == []
+
+
+# ── JSON API endpoints (round 22b) ────────────────────────────────
+
+def test_api_traces_lists_from_directory(tmp_path):
+    from agent_radar.agent.tracing import TraceCollector
+
+    for name in ("run0", "run1"):
+        c = TraceCollector(trace_dir=str(tmp_path), name=name)
+        c.emit("run.start", "s", "", "run", {})
+        c.finish()
+    app = build_app(_FakeOrch(), _brief_fn, trace_dir=str(tmp_path),
+                    eval_results_dir=str(tmp_path / "evals"))
+    data = TestClient(app).get("/api/traces").json()
+    names = sorted(t["name"] for t in data)
+    assert names == ["run0", "run1"]
+    assert "summary" in data[0] and "trace_id" in data[0]
+
+
+def test_api_trace_detail_and_404(tmp_path):
+    from agent_radar.agent.tracing import TraceCollector
+
+    c = TraceCollector(trace_dir=str(tmp_path), name="run")
+    c.emit("run.start", "s", "", "orchestrator.run", {"question": "薪资?"})
+    c.finish()
+    app = build_app(_FakeOrch(), _brief_fn, trace_dir=str(tmp_path),
+                    eval_results_dir=str(tmp_path / "evals"))
+    client = TestClient(app)
+    detail = client.get(f"/api/traces/{c.trace_id}")
+    assert detail.status_code == 200
+    assert detail.json()["name"] == "run"
+    assert detail.json()["events"][0]["name"] == "orchestrator.run"
+    assert client.get("/api/traces/zzz").status_code == 404
+    assert client.get("/api/traces/..%2F..%2F.env").status_code == 404
+
+
+def test_api_evals_lists_and_detail_and_404(tmp_path):
+    from agent_radar.eval_store import save_eval
+
+    save_eval("route", {"accuracy": 1.0, "cases": [
+        {"question": "q1", "passed": True}]},
+        models={"model": "glm-5.3"}, thresholds={"route": 0.9},
+        results_dir=str(tmp_path))
+    app = build_app(_FakeOrch(), _brief_fn,
+                    trace_dir=str(tmp_path / "no-traces"),
+                    eval_results_dir=str(tmp_path))
+    client = TestClient(app)
+    items = client.get("/api/evals").json()
+    assert items[0]["kind"] == "route" and items[0]["accuracy"] == 1.0
+    detail = client.get(f"/api/evals/{items[0]['id']}")
+    assert detail.status_code == 200
+    assert detail.json()["cases"][0]["question"] == "q1"
+    assert client.get("/api/evals/zzz").status_code == 404
+    # wrong-shape id with slash injection decodes safely to 404
+    assert client.get("/api/evals/route-abcd1234").status_code == 404

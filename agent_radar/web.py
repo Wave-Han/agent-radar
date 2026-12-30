@@ -9,8 +9,10 @@ from pydantic import BaseModel, Field
 
 from agent_radar.agent.tracing import list_traces, load_trace
 from agent_radar.config import ensure_utf8_stdout, load_config
+from agent_radar.eval_store import list_evals, load_eval
 
 _TRACE_ID_RE = re.compile(r"[0-9a-f]{8}-\d{14}")
+_EVAL_ID_RE = re.compile(r"(route|quality)-[0-9a-f]{8}-\d{14}")
 
 
 class ChatIn(BaseModel):
@@ -156,9 +158,39 @@ document.getElementById("brief-btn").addEventListener("click", async () => {
 """
 
 
-def build_app(orchestrator, brief_fn, trace_dir: str = "traces"):
+def build_app(orchestrator, brief_fn, trace_dir: str = "traces",
+              eval_results_dir: str = "eval_results"):
     """Build the FastAPI app with injected orchestrator + brief function."""
     app = FastAPI(title="AgentRadar")
+
+    # ── JSON API for the React frontend (round 22b) ─────────────────
+
+    @app.get("/api/traces")
+    def api_traces():
+        return list_traces(trace_dir)
+
+    @app.get("/api/traces/{trace_id}")
+    def api_trace_detail(trace_id: str):
+        # Strict format check: path traversal ids are a 404, never a read.
+        if not _TRACE_ID_RE.fullmatch(trace_id):
+            raise HTTPException(status_code=404)
+        trace = load_trace(trace_dir, trace_id)
+        if trace is None:
+            raise HTTPException(status_code=404)
+        return trace
+
+    @app.get("/api/evals")
+    def api_evals():
+        return list_evals(results_dir=eval_results_dir)
+
+    @app.get("/api/evals/{eval_id}")
+    def api_eval_detail(eval_id: str):
+        if not _EVAL_ID_RE.fullmatch(eval_id):
+            raise HTTPException(status_code=404)
+        record = load_eval(eval_id, results_dir=eval_results_dir)
+        if record is None:
+            raise HTTPException(status_code=404)
+        return record
 
     @app.get("/", response_class=HTMLResponse)
     def index():
