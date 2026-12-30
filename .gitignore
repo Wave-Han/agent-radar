@@ -41,3 +41,6 @@ Thumbs.db
 traces/
 
 eval_results/
+
+frontend/node_modules/
+frontend/dist/
