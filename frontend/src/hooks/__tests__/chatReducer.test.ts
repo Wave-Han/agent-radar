@@ -1,0 +1,60 @@
+import { chatReducer, initialState } from "../chatReducer";
+
+import type { ChatMessage } from "../chatReducer";
+
+test("user send + streaming delta builds a draft assistant message", () => {
+  let s = chatReducer(initialState(), { type: "user", text: "q1" });
+  s = chatReducer(s, { type: "route", dim: "jobs" });
+  s = chatReducer(s, { type: "delta", content: "答" });
+  s = chatReducer(s, { type: "delta", content: "案" });
+  const msgs = s.messages;
+  expect(msgs).toHaveLength(2);
+  expect(msgs[0]).toMatchObject({ role: "user", content: "q1" });
+  expect(msgs[1]).toMatchObject({ role: "assistant", content: "答案", dim: "jobs" });
+  expect(s.streaming).toBe(true);
+});
+
+test("tool event tracks tool names on the draft", () => {
+  let s = chatReducer(initialState(), { type: "user", text: "q" });
+  s = chatReducer(s, { type: "route", dim: "trend" });
+  s = chatReducer(s, { type: "tool", name: "web_search" });
+  s = chatReducer(s, { type: "tool", name: "github_stats" });
+  expect(s.messages[1].tools).toEqual(["web_search", "github_stats"]);
+});
+
+test("done finalizes the draft with trace id and stops streaming", () => {
+  let s = chatReducer(initialState(), { type: "user", text: "q" });
+  s = chatReducer(s, { type: "delta", content: "答" });
+  s = chatReducer(s, { type: "done", traceId: "abcd1234-20261230000000" });
+  expect(s.messages[1]).toMatchObject({
+    role: "assistant",
+    content: "答",
+    traceId: "abcd1234-20261230000000",
+  });
+  expect(s.streaming).toBe(false);
+});
+
+test("error pairs the turn with fallback content", () => {
+  let s = chatReducer(initialState(), { type: "user", text: "q" });
+  s = chatReducer(s, { type: "error" });
+  expect(s.messages[1]).toMatchObject({ role: "assistant", failed: true });
+  expect(s.messages[1].content).toContain("失败");
+});
+
+test("error preserves partial content when deltas arrived", () => {
+  let s = chatReducer(initialState(), { type: "user", text: "q" });
+  s = chatReducer(s, { type: "delta", content: "半截答案" });
+  s = chatReducer(s, { type: "error" });
+  expect(s.messages[1].content).toContain("半截答案");
+});
+
+test("fetch failure rolls back the unanswered user message", () => {
+  let s = chatReducer(initialState(), { type: "user", text: "倒霉的问题" });
+  s = chatReducer(s, { type: "fetch_fail" });
+  expect(s.messages).toHaveLength(0);
+});
+
+test("message view type is stable for history payload", () => {
+  const m: ChatMessage = { role: "user", content: "x" };
+  expect(m.role).toBe("user");
+});

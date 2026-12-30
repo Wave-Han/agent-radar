@@ -1,0 +1,31 @@
+/* Design tokens — the ONLY place raw color/font values may appear.
+   Tailwind theme maps onto these variables (tailwind.config.ts). */
+:root {
+  --bg: #0b0f14;
+  --surface: #11161d;
+  --surface-2: #171e26;
+  --border: #232c36;
+  --text: #d6dee8;
+  --text-dim: #8b98a5;
+  --accent: #4fd18b;   /* terminal green: up / PASS / links */
+  --down: #f2555a;     /* red: down / FAIL / errors */
+  --info: #62b0f0;     /* blue: routing / neutral data */
+  --warn: #f0b429;
+  --mono: "JetBrains Mono Variable", ui-monospace, monospace;
+  --sans: "Noto Sans SC Variable", system-ui, sans-serif;
+}
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+body {
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--sans);
+}
+
+::selection {
+  background: var(--accent);
+  color: var(--bg);
+}

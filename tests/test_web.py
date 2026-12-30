@@ -83,36 +83,6 @@ def test_main_raises_without_key(monkeypatch):
 
 # ── Traces endpoints ──────────────────────────────────────────────
 
-def _write_traces(tmp_path, names):
-    from agent_radar.agent.tracing import TraceCollector
-    for name in names:
-        c = TraceCollector(trace_dir=str(tmp_path), name=name)
-        c.emit("run.start", "s1", "", "orchestrator.run", {"question": "薪资?"})
-        c.finish()
-
-
-def test_traces_list_endpoint_renders_from_directory(tmp_path):
-    _write_traces(tmp_path, ["run0", "run1"])
-    app = build_app(_FakeOrch(), _brief_fn, trace_dir=str(tmp_path))
-    html = TestClient(app).get("/traces").text
-    assert "run0" in html and "run1" in html
-
-
-def test_traces_detail_endpoint_renders_event_tree(tmp_path):
-    from agent_radar.agent.tracing import TraceCollector
-    c = TraceCollector(trace_dir=str(tmp_path), name="run")
-    c.emit("run.start", "s1", "", "orchestrator.run", {"question": "薪资?"})
-    c.finish()
-    app = build_app(_FakeOrch(), _brief_fn, trace_dir=str(tmp_path))
-    html = TestClient(app).get(f"/traces/{c.trace_id}").text
-    assert "orchestrator.run" in html
-
-
-def test_traces_detail_rejects_path_injection(tmp_path):
-    app = build_app(_FakeOrch(), _brief_fn, trace_dir=str(tmp_path))
-    assert TestClient(app).get("/traces/..%2F..%2F.env").status_code == 404
-    assert TestClient(app).get("/traces/zzz").status_code == 404
-
 
 def test_trace_id_regex_rejects_traversal_variants():
     # The regex is the ONLY traversal line of defense (decoded %5C variants
@@ -150,3 +120,98 @@ def test_chat_without_history_defaults_to_empty():
     r = app.post("/chat", json={"message": "hi"})
     assert r.status_code == 200  # old-style clients work unchanged
     assert orch.received == []
+
+
+# ── JSON API endpoints (round 22b) ────────────────────────────────
+
+def test_api_traces_lists_from_directory(tmp_path):
+    from agent_radar.agent.tracing import TraceCollector
+
+    for name in ("run0", "run1"):
+        c = TraceCollector(trace_dir=str(tmp_path), name=name)
+        c.emit("run.start", "s", "", "run", {})
+        c.finish()
+    app = build_app(_FakeOrch(), _brief_fn, trace_dir=str(tmp_path),
+                    eval_results_dir=str(tmp_path / "evals"))
+    data = TestClient(app).get("/api/traces").json()
+    names = sorted(t["name"] for t in data)
+    assert names == ["run0", "run1"]
+    assert "summary" in data[0] and "trace_id" in data[0]
+
+
+def test_api_trace_detail_and_404(tmp_path):
+    from agent_radar.agent.tracing import TraceCollector
+
+    c = TraceCollector(trace_dir=str(tmp_path), name="run")
+    c.emit("run.start", "s", "", "orchestrator.run", {"question": "薪资?"})
+    c.finish()
+    app = build_app(_FakeOrch(), _brief_fn, trace_dir=str(tmp_path),
+                    eval_results_dir=str(tmp_path / "evals"))
+    client = TestClient(app)
+    detail = client.get(f"/api/traces/{c.trace_id}")
+    assert detail.status_code == 200
+    assert detail.json()["name"] == "run"
+    assert detail.json()["events"][0]["name"] == "orchestrator.run"
+    assert client.get("/api/traces/zzz").status_code == 404
+    assert client.get("/api/traces/..%2F..%2F.env").status_code == 404
+
+
+def test_api_evals_lists_and_detail_and_404(tmp_path):
+    from agent_radar.eval_store import save_eval
+
+    save_eval("route", {"accuracy": 1.0, "cases": [
+        {"question": "q1", "passed": True}]},
+        models={"model": "glm-5.3"}, thresholds={"route": 0.9},
+        results_dir=str(tmp_path))
+    app = build_app(_FakeOrch(), _brief_fn,
+                    trace_dir=str(tmp_path / "no-traces"),
+                    eval_results_dir=str(tmp_path))
+    client = TestClient(app)
+    items = client.get("/api/evals").json()
+    assert items[0]["kind"] == "route" and items[0]["accuracy"] == 1.0
+    detail = client.get(f"/api/evals/{items[0]['id']}")
+    assert detail.status_code == 200
+    assert detail.json()["cases"][0]["question"] == "q1"
+    assert client.get("/api/evals/zzz").status_code == 404
+    # wrong-shape id with slash injection decodes safely to 404
+    assert client.get("/api/evals/route-abcd1234").status_code == 404
+
+
+# ── SPA wiring (round 22b): dist served, deep links fall back ─────
+
+FRONTEND_DIST = "frontend/dist"
+
+
+def test_spa_deep_link_serves_index_html():
+    # Review Focus 3: refreshing /evals directly must serve the SPA,
+    # not a 404.
+    import os
+
+    if not os.path.exists(os.path.join(FRONTEND_DIST, "index.html")):
+        import pytest
+        pytest.skip("frontend/dist not built (cd frontend && npm run build)")
+    app = build_app(_FakeOrch(), _brief_fn,
+                    trace_dir="no-such-traces", eval_results_dir="no-evals")
+    client = TestClient(app)
+    resp = client.get("/evals")
+    assert resp.status_code == 200
+    assert resp.headers["content-type"].startswith("text/html")
+    assert 'id="root"' in resp.text
+    # API routes are NOT shadowed by the catch-all
+    assert client.get("/api/traces").status_code == 200
+
+
+def test_spa_serves_bundled_assets():
+    import os
+
+    assets = os.path.join(FRONTEND_DIST, "assets")
+    if not os.path.isdir(assets):
+        import pytest
+        pytest.skip("frontend/dist not built")
+    app = build_app(_FakeOrch(), _brief_fn,
+                    trace_dir="no-such-traces", eval_results_dir="no-evals")
+    import pathlib
+    some_asset = next(iter(pathlib.Path(assets).glob("index-*.js")))
+    resp = TestClient(app).get(f"/assets/{some_asset.name}")
+    assert resp.status_code == 200
+    assert "javascript" in resp.headers["content-type"]
