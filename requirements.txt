@@ -12,5 +12,5 @@ mcp==1.19.0
 pydantic==2.12.5
 fastapi>=0.110.0
 uvicorn>=0.27.0
-httpx>=0.26.0
-a2a-sdk==1.4.1
+httpx>=0.28.1
+a2a-sdk[http-server]==1.4.1

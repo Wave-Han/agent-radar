@@ -139,9 +139,10 @@ async def _a2a_ask(question: str, agent_url: str) -> str:
 
     from agent_radar.a2a.server import extract_answer
 
-    base_url = agent_url if agent_url.endswith("/") else agent_url + "/"
-    async with httpx.AsyncClient(base_url=base_url) as http:
-        resolver = A2ACardResolver(httpx_client=http, base_url=base_url)
+    # No trailing-slash normalization: the resolver rstrips it itself,
+    # and the POST target comes from the advertised card URL.
+    async with httpx.AsyncClient(base_url=agent_url) as http:
+        resolver = A2ACardResolver(httpx_client=http, base_url=agent_url)
         card = await resolver.get_agent_card()
         client = await create_client(
             agent=card,
@@ -166,14 +167,12 @@ def _build_ask_fn(config: Config):
         return None
 
     def ask(question: str, agent_url: str | None = None) -> str:
-        target = agent_url or base
-        # Starlette mounts only match paths with a suffix after the
-        # prefix: the trailing "/" is required or POST /a2a 405s.
-        if not target.endswith("/"):
-            target += "/"
+        # No URL normalization here: the trailing-slash semantics live
+        # in the CARD URL the target agent advertises (baked by the web
+        # mount / standalone public_url), not in this client wrapper.
         # Bridge the async a2a-sdk client into the sync tool layer; one
         # new event loop per call (tool-call frequency is low).
-        return asyncio.run(_a2a_ask(question, target))
+        return asyncio.run(_a2a_ask(question, agent_url or base))
 
     return ask
 

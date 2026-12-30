@@ -265,4 +265,6 @@ def test_build_ask_fn_wraps_url_with_trailing_slash(monkeypatch):
     monkeypatch.setattr(cli_mod, "_a2a_ask", fake_ask)
     ask = cli_mod._build_ask_fn(cfg)
     assert ask("你好") == "答:你好"
-    assert calls["url"] == "http://127.0.0.1:8001/"  # trailing slash added
+    # Pass-through contract: the wrapper adds no normalization (the
+    # slash semantics live in the advertised card URL).
+    assert calls["url"] == "http://127.0.0.1:8001"
