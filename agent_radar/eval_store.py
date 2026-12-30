@@ -52,20 +52,24 @@ def save_eval(kind: str, summary: dict, models: dict, thresholds: dict,
     record["passed_threshold"] = gate(record)
     path = Path(results_dir)
     path.mkdir(parents=True, exist_ok=True)
-    (path / f"{eval_id}.json").write_text(
-        json.dumps(record, ensure_ascii=False), encoding="utf-8")
+    # Atomic write (tmp + rename): a crashed writer never leaves a
+    # half-readable eval file behind.
+    tmp = path / f"{eval_id}.json.tmp"
+    tmp.write_text(json.dumps(record, ensure_ascii=False), encoding="utf-8")
+    os.replace(tmp, path / f"{eval_id}.json")
     return eval_id
 
 
 def load_eval(eval_id: str,
               results_dir: str = EVAL_RESULTS_DIR) -> dict | None:
-    """Read one eval record; None when missing or unreadable."""
+    """Read one eval record; None when missing, unreadable, or non-object."""
     try:
         text = (Path(results_dir) / f"{eval_id}.json").read_text(
             encoding="utf-8")
-        return json.loads(text)
+        record = json.loads(text)
     except (OSError, ValueError):
         return None
+    return record if isinstance(record, dict) else None
 
 
 def list_evals(limit: int = 50,
@@ -80,6 +84,8 @@ def list_evals(limit: int = 50,
             record = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             record = {}
+        if not isinstance(record, dict):
+            record = {}  # non-object JSON (arrays/null) must not crash .get
         # Deterministic ordering: epoch (wall clock) then in-process seq;
         # name is the last resort for records from other processes.
         return (record.get("epoch") or path.stat().st_mtime,
@@ -96,6 +102,8 @@ def list_evals(limit: int = 50,
             record = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             continue
+        if not isinstance(record, dict):
+            continue  # corrupt / non-object file: skip, never 500
         items.append({
             "id": record.get("id", path.stem),
             "kind": record.get("kind", "?"),

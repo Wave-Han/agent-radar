@@ -79,3 +79,45 @@ def test_default_thresholds_env_override(monkeypatch):
     t = default_thresholds()
     assert t["route"] == 0.95
     assert t["quality"] == 0.7
+
+
+def test_save_is_atomic_no_tmp_leftover(tmp_path):
+    # Atomic write (tmp + rename): a crashed writer can never leave a
+    # half-written trace/eval file, and no .tmp files linger.
+    save_eval("route", {"accuracy": 1.0, "cases": []}, models={},
+              thresholds={"route": 0.9}, results_dir=str(tmp_path))
+    save_eval("route", {"accuracy": 0.5, "cases": []}, models={},
+              thresholds={"route": 0.9}, results_dir=str(tmp_path))
+    assert not list(tmp_path.glob("*.tmp"))
+    assert len(list(tmp_path.glob("*.json"))) == 2
+
+
+def test_list_skips_non_dict_json_files(tmp_path):
+    # A corrupt / non-object JSON file in the dir must not 500 the list.
+    (tmp_path / "eval-broken.json").write_text("[1, 2, 3]", encoding="utf-8")
+    (tmp_path / "eval-null.json").write_text("null", encoding="utf-8")
+    save_eval("route", {"accuracy": 1.0, "cases": []}, models={},
+              thresholds={"route": 0.9}, results_dir=str(tmp_path))
+    items = list_evals(results_dir=str(tmp_path))
+    assert len(items) == 1  # only the valid record survives listing
+
+
+def test_load_trace_returns_none_for_non_dict(tmp_path):
+    (tmp_path / "route-bad-20261230000000.json").write_text(
+        "not even json", encoding="utf-8")
+    # eval_store's load_eval path
+    from agent_radar.eval_store import load_eval
+    assert load_eval("route-bad-20261230000000", results_dir=str(tmp_path)) is None
+
+
+def test_retention_caps_trace_files(tmp_path):
+    # traces/ must not grow unbounded: writes prune the oldest files
+    # beyond MAX_TRACE_FILES.
+    from agent_radar.agent import tracing
+    cap = tracing.MAX_TRACE_FILES
+    for i in range(cap + 10):
+        c = tracing.TraceCollector(trace_dir=str(tmp_path), name=f"t{i}")
+        c.emit("run.start", tracing.new_span_id(), "", "run", {})
+        c.finish()
+    files = list(tmp_path.glob("*.jsonl"))
+    assert len(files) <= tracing.MAX_TRACE_FILES
