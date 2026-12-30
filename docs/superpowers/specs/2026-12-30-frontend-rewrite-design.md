@@ -1,7 +1,7 @@
 # 前端翻新(React 重写)设计文档
 
 - 日期: 2026-12-30
-- 状态: Draft
+- 状态: Implemented
 - 关联: learning-map 第 22b 轮;消费第 19 轮 trace、第 20 轮 eval_store、第 21 轮 history 数据
 
 ## 1. 背景

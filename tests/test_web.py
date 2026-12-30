@@ -83,36 +83,6 @@ def test_main_raises_without_key(monkeypatch):
 
 # ── Traces endpoints ──────────────────────────────────────────────
 
-def _write_traces(tmp_path, names):
-    from agent_radar.agent.tracing import TraceCollector
-    for name in names:
-        c = TraceCollector(trace_dir=str(tmp_path), name=name)
-        c.emit("run.start", "s1", "", "orchestrator.run", {"question": "薪资?"})
-        c.finish()
-
-
-def test_traces_list_endpoint_renders_from_directory(tmp_path):
-    _write_traces(tmp_path, ["run0", "run1"])
-    app = build_app(_FakeOrch(), _brief_fn, trace_dir=str(tmp_path))
-    html = TestClient(app).get("/traces").text
-    assert "run0" in html and "run1" in html
-
-
-def test_traces_detail_endpoint_renders_event_tree(tmp_path):
-    from agent_radar.agent.tracing import TraceCollector
-    c = TraceCollector(trace_dir=str(tmp_path), name="run")
-    c.emit("run.start", "s1", "", "orchestrator.run", {"question": "薪资?"})
-    c.finish()
-    app = build_app(_FakeOrch(), _brief_fn, trace_dir=str(tmp_path))
-    html = TestClient(app).get(f"/traces/{c.trace_id}").text
-    assert "orchestrator.run" in html
-
-
-def test_traces_detail_rejects_path_injection(tmp_path):
-    app = build_app(_FakeOrch(), _brief_fn, trace_dir=str(tmp_path))
-    assert TestClient(app).get("/traces/..%2F..%2F.env").status_code == 404
-    assert TestClient(app).get("/traces/zzz").status_code == 404
-
 
 def test_trace_id_regex_rejects_traversal_variants():
     # The regex is the ONLY traversal line of defense (decoded %5C variants
@@ -205,3 +175,43 @@ def test_api_evals_lists_and_detail_and_404(tmp_path):
     assert client.get("/api/evals/zzz").status_code == 404
     # wrong-shape id with slash injection decodes safely to 404
     assert client.get("/api/evals/route-abcd1234").status_code == 404
+
+
+# ── SPA wiring (round 22b): dist served, deep links fall back ─────
+
+FRONTEND_DIST = "frontend/dist"
+
+
+def test_spa_deep_link_serves_index_html():
+    # Review Focus 3: refreshing /evals directly must serve the SPA,
+    # not a 404.
+    import os
+
+    if not os.path.exists(os.path.join(FRONTEND_DIST, "index.html")):
+        import pytest
+        pytest.skip("frontend/dist not built (cd frontend && npm run build)")
+    app = build_app(_FakeOrch(), _brief_fn,
+                    trace_dir="no-such-traces", eval_results_dir="no-evals")
+    client = TestClient(app)
+    resp = client.get("/evals")
+    assert resp.status_code == 200
+    assert resp.headers["content-type"].startswith("text/html")
+    assert 'id="root"' in resp.text
+    # API routes are NOT shadowed by the catch-all
+    assert client.get("/api/traces").status_code == 200
+
+
+def test_spa_serves_bundled_assets():
+    import os
+
+    assets = os.path.join(FRONTEND_DIST, "assets")
+    if not os.path.isdir(assets):
+        import pytest
+        pytest.skip("frontend/dist not built")
+    app = build_app(_FakeOrch(), _brief_fn,
+                    trace_dir="no-such-traces", eval_results_dir="no-evals")
+    import pathlib
+    some_asset = next(iter(pathlib.Path(assets).glob("index-*.js")))
+    resp = TestClient(app).get(f"/assets/{some_asset.name}")
+    assert resp.status_code == 200
+    assert "javascript" in resp.headers["content-type"]

@@ -1,3 +1,12 @@
+# Stage 1: build the React frontend (dist/)
+FROM node:20 AS frontend-build
+WORKDIR /app/frontend
+COPY frontend/package*.json ./
+RUN npm ci
+COPY frontend/ .
+RUN npm run build
+
+# Stage 2: python runtime serving the API + built frontend
 FROM python:3.13-slim
 
 WORKDIR /app
@@ -6,8 +15,9 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-# Copy application code
+# Copy application code + built frontend
 COPY agent_radar/ agent_radar/
+COPY --from=frontend-build /app/frontend/dist ./frontend/dist
 COPY docs_kb/ docs_kb/
 # NOTE: .env is NOT copied into the image (secrets stay out).
 # Use docker-compose env_file or runtime env vars instead.

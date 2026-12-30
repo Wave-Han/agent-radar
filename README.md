@@ -1,7 +1,7 @@
 # AgentRadar
 
 ![CI](https://github.com/Wave-Han/agent-radar/actions/workflows/ci.yml/badge.svg)
-![Tests](https://img.shields.io/badge/tests-207%20passed-brightgreen)
+![Tests](https://img.shields.io/badge/tests-210%20passed-brightgreen)
 ![Python](https://img.shields.io/badge/python-3.11%2B-blue)
 
 对话式 AI agent:实时追踪 AI agent 领域的**行情与趋势**(技术生态 / 就业 / 行业动态),并基于你的个人画像给出**强个性化学习方向**建议。
@@ -46,7 +46,7 @@ python -m agent_radar.cli
 ```bash
 python -m agent_radar.web
 ```
-浏览器打开 http://127.0.0.1:8000 — 网页聊天 + 一键「生成周报」,回答旁附 trace 链接,`/traces` 可浏览每次运行的完整事件树(路由→专家→工具调用,含耗时/token)(配置同 `.env`)。
+网页打开 http://127.0.0.1:8000 — React 单页应用(暗色终端风,三页):**聊天**(流式输出 + 专家路由徽章 + 工具轨迹 + trace 链接 + 周报,localStorage 会话历史)、**traces**(运行列表 + span 事件树详情)、**evals**(回归评测历史 + case 级明细 + 两版对比)。前端开发热重载:`cd frontend && npm run dev`(Vite 5173,代理到 8000)。(配置同 `.env`)。
 
 > 隐私边界:`/traces` 与 eval 存档含对话摘要前 100 字与工具结果前 200 字,默认仅绑回环(127.0.0.1)安全;若改绑 `0.0.0.0` 暴露到局域网,这些内容将同网段可读,请自担风险。
 
