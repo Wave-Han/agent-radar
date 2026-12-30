@@ -329,3 +329,26 @@ def test_early_stopped_stream_still_records_run_done(tmp_path):
     kinds = [e["event"] for e in trace["events"]]
     assert "run.done" in kinds
     assert "expert.start" in kinds
+
+
+def test_max_iterations_stream_records_run_done_and_trace_id(tmp_path):
+    # The error terminal (max iterations) must also record run.done with
+    # an outcome marker — otherwise it is indistinguishable from a
+    # mid-run crash trace; the error event carries trace_id too.
+    class _ForeverToolStream:
+        def chat(self, messages, tools, tool_choice="auto"):
+            return ChatResponse(content="jobs")
+
+        def stream(self, messages, tools, tool_choice="auto"):
+            yield {"type": "tool_calls", "tool_calls": [
+                {"id": "1", "name": "read_profile", "arguments": {}}]}
+
+    orch = Orchestrator(_ForeverToolStream(), _full_registry(),
+                        max_iterations=2, trace_dir=str(tmp_path))
+    events = list(orch.run_stream("问题"))
+    assert events[-1]["type"] == "error"           # max-iterations terminal
+    assert "trace_id" in events[-1]                # error carries it too
+    trace = load_trace(str(tmp_path), events[-1]["trace_id"])
+    last = trace["events"][-1]
+    assert last["event"] == "run.done"
+    assert last["data"]["outcome"] == "error"
