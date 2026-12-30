@@ -80,9 +80,13 @@ class ConversationHistory:
         joined = "\n".join(f"用户:{u}\n回答:{a}" for u, a in self._dropped)
         if self._summarizer is not None:
             try:
-                summary = (self._summarizer(joined) or "")[:MAX_SUMMARY_CHARS]
-                return {"role": "user",
-                        "content": f"[历史摘要] {summary}"}
+                summary = (self._summarizer(joined) or "").strip()[
+                    :MAX_SUMMARY_CHARS]
+                # Empty LLM output must degrade to the mechanical note,
+                # not an empty "[历史摘要] " that drops the turns silently.
+                if summary:
+                    return {"role": "user",
+                            "content": f"[历史摘要] {summary}"}
             except Exception:  # noqa: BLE001 - degrade mechanically, never raise
                 pass
         return {"role": "user", "content": self._mechanical_note()}

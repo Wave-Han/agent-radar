@@ -85,3 +85,22 @@ def test_diff_survives_gbk_redirected_stdout(tmp_path, monkeypatch):
     finally:
         sys.stdout = old
         fake.close()
+
+
+def test_gate_finds_old_route_among_many_quality_runs(tmp_path, monkeypatch):
+    # list_evals truncated BEFORE kind filtering: with 60 newer quality
+    # records the newest route fell off the list and gate would falsely
+    # report "missing route". Kind-filtered lookup must find it.
+    monkeypatch.setenv("AGENT_RADAR_EVAL_RESULTS_DIR", str(tmp_path))
+    _seed(tmp_path, 1.0)                       # the lone route (oldest)
+    for _ in range(60):
+        _seed(tmp_path, 0.9, kind="quality")   # 60 newer quality records
+    main(["gate"])  # must not SystemExit about missing route
+
+
+def test_cross_kind_diff_prints_warning(tmp_path, capsys, monkeypatch):
+    monkeypatch.setenv("AGENT_RADAR_EVAL_RESULTS_DIR", str(tmp_path))
+    route_id = _seed(tmp_path, 0.9)
+    quality_id = _seed(tmp_path, 1.0, kind="quality")
+    main(["diff", route_id, quality_id])
+    assert "kind" in capsys.readouterr().out   # explicit cross-kind note

@@ -57,6 +57,9 @@ def cmd_diff(eval_ids: list[str]) -> None:
         if a is None or b is None:
             print("未找到指定的 eval 记录。")
             raise SystemExit(1)
+        if a.get("kind") != b.get("kind"):
+            print(f"注意:两次记录 kind 不同({a.get('kind')} vs {b.get('kind')}),"
+                  f"case 集不重叠,仅展示各自 accuracy。")
     else:
         pair = _latest_two_same_kind()
         if pair is None:
@@ -78,11 +81,16 @@ def cmd_diff(eval_ids: list[str]) -> None:
 
 
 def cmd_gate() -> None:
-    items = list_evals(results_dir=_results_dir())
+    # Per-kind lookup: kind-filter BEFORE limit, so a rare kind's newest
+    # record is never pushed off the list by newer records of other kinds.
     latest: dict[str, dict] = {}
-    for item in items:
-        latest.setdefault(item["kind"], item)
-    missing = [k for k in ("route", "quality") if k not in latest]
+    missing = []
+    for kind in ("route", "quality"):
+        items = list_evals(kind=kind, limit=1, results_dir=_results_dir())
+        if items:
+            latest[kind] = items[0]
+        else:
+            missing.append(kind)
     if missing:
         print(f"缺少 eval 类别: {', '.join(missing)} — 先运行对应 eval 再执行门禁。")
         raise SystemExit(1)

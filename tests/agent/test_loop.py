@@ -213,3 +213,21 @@ def test_loop_accumulates_total_tokens():
 
     ans = AgentLoop(_UsageClient(), _echo_registry()).run("hi")
     assert ans.total_tokens == 30  # 10 + 20 across two turns
+
+
+def test_run_stream_turn_done_records_tokens_as_unmeasured():
+    # None means "not measured in stream mode" — a plain 0 would read as
+    # a real zero-token turn in the trace.
+    events = []
+
+    def on_event(event, span_id, parent_id, name, data):
+        events.append((event, dict(data)))
+
+    class _StreamClient:
+        def stream(self, messages, tools, tool_choice="auto"):
+            yield {"type": "delta", "content": "答"}
+
+    loop = AgentLoop(_StreamClient(), _echo_registry(), on_event=on_event)
+    list(loop.run_stream("hi"))
+    turn_done = next(d for e, d in events if e == "turn.done")
+    assert turn_done["tokens"] is None

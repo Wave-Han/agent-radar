@@ -6,6 +6,7 @@ trace as a single-line JSON file. String values in event data are clipped
 to MAX_DATA_VALUE_CHARS so oversized / sensitive payloads never hit disk.
 """
 import json
+import os
 import sys
 import threading
 import time
@@ -13,6 +14,9 @@ import uuid
 from pathlib import Path
 
 MAX_DATA_VALUE_CHARS = 200
+# Retention cap: writes prune the oldest trace files beyond this many,
+# so traces/ cannot grow unbounded across long-lived deployments.
+MAX_TRACE_FILES = 200
 
 
 def new_span_id() -> str:
@@ -78,15 +82,27 @@ class TraceCollector:
         with self._lock:
             try:
                 self._dir.mkdir(parents=True, exist_ok=True)
-                path = self._dir / f"{self.trace_id}.jsonl"
-                path.write_text(
+                # Atomic write (tmp + rename): no torn files on crash.
+                tmp = self._dir / f"{self.trace_id}.jsonl.tmp"
+                tmp.write_text(
                     json.dumps(trace, ensure_ascii=False) + "\n",
                     encoding="utf-8",
                 )
+                os.replace(tmp, self._dir / f"{self.trace_id}.jsonl")
+                self._prune_old_files()
             except OSError as e:  # noqa: BLE001 - observability degrades, never breaks
                 print(f"[trace] write failed for {self.trace_id}: {e}",
                       file=sys.stderr)
         return trace
+
+    def _prune_old_files(self) -> None:
+        """Retention: delete the oldest trace files beyond MAX_TRACE_FILES."""
+        files = [p for p in self._dir.glob("*.jsonl") if p.is_file()]
+        for path in sorted(files, key=lambda p: p.stat().st_mtime)[:-MAX_TRACE_FILES]:
+            try:
+                path.unlink()
+            except OSError:
+                pass  # retention is best-effort
 
 
 def summarize(trace: dict) -> str:
@@ -107,12 +123,13 @@ def summarize(trace: dict) -> str:
 
 
 def load_trace(trace_dir: str, trace_id: str) -> dict | None:
-    """Read one trace file; None when missing or unreadable."""
+    """Read one trace file; None when missing, unreadable, or non-object."""
     path = Path(trace_dir) / f"{trace_id}.jsonl"
     try:
-        return json.loads(path.read_text(encoding="utf-8").splitlines()[0])
+        record = json.loads(path.read_text(encoding="utf-8").splitlines()[0])
     except (OSError, ValueError, IndexError):
         return None
+    return record if isinstance(record, dict) else None
 
 
 def list_traces(trace_dir: str, limit: int = 50) -> list[dict]:
@@ -133,6 +150,8 @@ def list_traces(trace_dir: str, limit: int = 50) -> list[dict]:
             )
         except (OSError, ValueError, IndexError):
             continue
+        if not isinstance(trace, dict):
+            continue  # corrupt / non-object file: skip, never 500
         traces.append({
             "trace_id": trace.get("trace_id", path.stem),
             "name": trace.get("name", ""),

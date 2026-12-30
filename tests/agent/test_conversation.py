@@ -81,3 +81,14 @@ def test_single_huge_pair_is_kept_verbatim():
         {"role": "assistant", "content": "y" * 40},
     ]
     assert h.stats()["compactions"] == 0
+
+
+def test_empty_llm_summary_degrades_to_mechanical_note():
+    # An LLM returning empty must not produce an empty "[历史摘要] " that
+    # silently drops the compacted turns — mechanical note instead.
+    h = ConversationHistory(max_pairs=2, keep_pairs=1,
+                           summarizer=lambda t: "")
+    for i in range(3):
+        h.append_turn(f"q{i}", f"a{i}")
+    msgs = h.messages()
+    assert "已省略" in msgs[0]["content"]
