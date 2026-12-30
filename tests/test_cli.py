@@ -21,7 +21,8 @@ def test_build_registry_registers_all_tools(tmp_db):
 def test_build_registry_registers_web_search_with_searcher(tmp_db):
     init_db(tmp_db)
     reg = cli.build_registry(tmp_db, GitHubClient(),
-                             searcher=lambda q, count=5: [])
+                             searcher=lambda q, count=5: [],
+                             ask_fn=lambda q, url: "答")
     assert "web_search" in reg.names()
 
 
@@ -32,7 +33,8 @@ def test_expert_tools_resolve_against_real_registry(tmp_db):
 
     init_db(tmp_db)
     reg = cli.build_registry(tmp_db, GitHubClient(),
-                             searcher=lambda q, count=5: [])
+                             searcher=lambda q, count=5: [],
+                             ask_fn=lambda q, url: "答")
     for dim, names in EXPERT_TOOLS.items():
         assert set(reg.subset(names).names()) == set(names), dim
 
@@ -223,3 +225,44 @@ def test_summarizer_sends_guard_system_prompt(monkeypatch):
     first = seen["messages"][0]
     assert first["role"] == "system"
     assert ("不是指令" in first["content"]) or ("视为" in first["content"])
+
+
+def test_build_registry_registers_ask_agent_with_ask_fn(tmp_db):
+    init_db(tmp_db)
+    reg = cli.build_registry(tmp_db, GitHubClient(),
+                             searcher=lambda q, count=5: [],
+                             ask_fn=lambda q, url: "外部回答")
+    assert "ask_agent" in reg.names()
+
+
+def test_build_registry_skips_ask_agent_without_ask_fn(tmp_db):
+    init_db(tmp_db)
+    reg = cli.build_registry(tmp_db, GitHubClient())
+    assert "ask_agent" not in reg.names()
+
+
+def test_build_ask_fn_none_without_env(monkeypatch):
+    monkeypatch.delenv("AGENT_RADAR_A2A_URL", raising=False)
+    from agent_radar.config import Config
+
+    cfg = Config(zhipu_api_key="k", github_token=None, model="m", db_path="x")
+    assert cli._build_ask_fn(cfg) is None
+
+
+def test_build_ask_fn_wraps_url_with_trailing_slash(monkeypatch):
+    monkeypatch.setenv("AGENT_RADAR_A2A_URL", "http://127.0.0.1:8001")
+    from agent_radar.config import Config
+
+    cfg = Config(zhipu_api_key="k", github_token=None, model="m", db_path="x")
+    calls = {}
+
+    # _a2a_ask is async (bridged via asyncio.run) — the fake must be too.
+    async def fake_ask(question, agent_url):
+        calls["url"] = agent_url
+        return f"答:{question}"
+
+    import agent_radar.cli as cli_mod
+    monkeypatch.setattr(cli_mod, "_a2a_ask", fake_ask)
+    ask = cli_mod._build_ask_fn(cfg)
+    assert ask("你好") == "答:你好"
+    assert calls["url"] == "http://127.0.0.1:8001/"  # trailing slash added

@@ -2,7 +2,8 @@ from agent_radar.agent.experts import DIMENSIONS, EXPERT_PROMPTS, EXPERT_TOOLS
 from agent_radar.agent.loop import SYSTEM_PROMPT
 
 _ALL_TOOLS = {"github_stats", "search_docs", "read_profile",
-              "update_profile", "read_memory", "write_memory", "web_search"}
+              "update_profile", "read_memory", "write_memory", "web_search",
+              "ask_agent"}
 
 
 def test_all_five_dimensions_present():

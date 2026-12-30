@@ -20,15 +20,16 @@ EXPERT_TOOLS: dict[str, frozenset[str]] = {
                            "github_stats", "web_search"}),
     "learning": frozenset({"read_profile", "update_profile",
                            "read_memory", "write_memory", "search_docs",
-                           "web_search"}),
+                           "web_search", "ask_agent"}),
     "general": frozenset({"github_stats", "search_docs", "read_profile",
                           "update_profile", "read_memory", "write_memory",
-                          "web_search"}),
+                          "web_search", "ask_agent"}),
 }
 
 # One-line hint per tool; dict order is the generated-hint order.
 _TOOL_HINTS = {
     "web_search": "web_search 实时联网搜索(附来源链接)",
+    "ask_agent": "ask_agent 咨询外部 A2A agent(标准协议)",
     "read_profile": "回答前用 read_profile 了解用户背景",
     "update_profile": "update_profile 记录提问中透露的新背景",
     "github_stats": "github_stats 核实仓库热度",
