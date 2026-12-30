@@ -57,7 +57,9 @@ python -m agent_radar.web
 
 ## A2A 协议(agent 间互操作)
 
-- **服务端**:AgentRadar 本身是一个标准 A2A agent——五维专家注册为 skills,`python -m agent_radar.a2a_server` 独立运行(默认 8001,卡片在 `.well-known/agent-card.json`),或由 Web 挂载于 `/a2a`;任何 A2A 客户端可发现并咨询
+- **服务端**:AgentRadar 本身是一个标准 A2A agent——五维专家注册为 skills,`python -m agent_radar.a2a` 独立运行(默认 8001,卡片在 `.well-known/agent-card.json`);Web 设置 `AGENT_RADAR_A2A_PUBLIC_URL`(对外通告的卡片地址)后挂载 `/a2a`;任何 A2A 客户端可发现并咨询
+
+  > 隐私边界:A2A 服务**无认证**,默认只绑回环(127.0.0.1);绑 `AGENT_RADAR_HOST=0.0.0.0` 暴露后,同网段可消耗你的 API 配额并通过专家工具修改画像/记忆,请自担风险
 - **客户端**:`.env` 配置 `AGENT_RADAR_A2A_URL=<agent 地址>` 后,`ask_agent` 工具可用——学习/通用专家可咨询任意外部 A2A agent
 - **回环演示**:`python -m agent_radar.a2a.demo "问题"`——进程内完整协议往返(card 解析→message/send→应答提取),已实测带实时数据的全链路
 - 与 MCP(工具协议,7 工具)构成**双协议**完整叙事

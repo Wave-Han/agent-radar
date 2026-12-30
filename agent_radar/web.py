@@ -1,5 +1,6 @@
 """Web UI: FastAPI app + single-page HTML (chat + weekly brief + traces)."""
 import json
+import os
 import re
 from pathlib import Path
 
@@ -25,6 +26,16 @@ class ChatIn(BaseModel):
 
 
 
+
+
+def _a2a_mount_url() -> str | None:
+    """The advertised A2A card URL, or None to keep the web app unmounted.
+
+    AGENT_RADAR_A2A_PUBLIC_URL (same env the standalone server uses for
+    its card) controls the mount; AGENT_RADAR_A2A_URL stays the ask_agent
+    client-side target."""
+    url = os.environ.get("AGENT_RADAR_A2A_PUBLIC_URL")
+    return url or None
 
 
 def build_app(orchestrator, brief_fn, trace_dir: str = "traces",
@@ -154,7 +165,9 @@ def main():
     brief_fn = lambda: generate_brief(client, registry,
                                       max_iterations=config.max_iterations,
                                       trace_dir="traces")
-    app = build_app(orchestrator, brief_fn)
+    # A2A mount follows AGENT_RADAR_A2A_PUBLIC_URL (advertised card URL).
+    app = build_app(orchestrator, brief_fn,
+                    a2a_base_url=_a2a_mount_url())
     import os
     host = os.environ.get("AGENT_RADAR_HOST", "127.0.0.1")
     port = int(os.environ.get("AGENT_RADAR_PORT", "8000"))

@@ -4,6 +4,7 @@ Built on the official a2a-sdk (DefaultRequestHandler + route factories).
 The executor takes a plain sync `answer_fn: Callable[[str], str]` so the
 protocol layer stays decoupled from the orchestrator (testable seam)."""
 
+import asyncio
 from typing import Callable
 
 from starlette.applications import Starlette
@@ -93,7 +94,9 @@ class RadarAgentExecutor(AgentExecutor):
         )
         query = get_message_text(context.message) or ""
         try:
-            result = self._answer_fn(query)
+            # to_thread: a blocking answer_fn must not freeze the whole
+            # server loop (card GETs, other requests) while it runs.
+            result = await asyncio.to_thread(self._answer_fn, query)
         except Exception as e:  # noqa: BLE001 - surface as FAILED, never hang
             await updater.update_status(
                 state=TaskState.TASK_STATE_FAILED,
@@ -127,25 +130,63 @@ def build_a2a_app(answer_fn: Callable[[str], str], base_url: str) -> Starlette:
     return Starlette(routes=routes)
 
 
+def _has(obj: object, field: str) -> bool:
+    """Proto-plus presence check: unset submessage fields return default
+    empty instances (no AttributeError), so HasField is the only
+    reliable way to know a field was actually set."""
+    has = getattr(obj, "HasField", None)
+    if has is None:
+        return False
+    try:
+        return bool(has(field))
+    except (ValueError, AttributeError):
+        return False
+
+
+def _is_failed(inner: object) -> bool:
+    """True when the task status is FAILED.
+
+    proto enum fields surface as bare ints in some shapes — compare by
+    enum value (int-equal) as well as by enum-name."""
+    from a2a.types import TaskState  # local import avoids cycles
+
+    state = getattr(getattr(inner, "status", None), "state", None)
+    state = getattr(state, "name", state)  # enum value -> its name, if any
+    try:
+        return (state == TaskState.TASK_STATE_FAILED
+                or "TASK_STATE_FAILED" == str(state))
+    except Exception:  # noqa: BLE001 - defensive
+        return False
+
+
 def extract_answer(chunk: object) -> str:
     """Best-effort text extraction from an A2A response chunk.
 
-    The SDK client yields StreamResponse objects wrapping a task; raw
-    Tasks and Messages also appear in tests. Unwrap task first, prefer
-    artifact text, fall back to message text — degrade to "" instead of
-    raising."""
-    inner = getattr(chunk, "task", chunk)  # StreamResponse -> task
-    artifacts = getattr(inner, "artifacts", None)
-    for artifact in artifacts or []:
+    Order: task artifacts -> the task's own status message -> a bare or
+    StreamResponse-wrapped message. FAILED tasks yield "" — their status
+    text ("内部错误…") must not masquerade as an answer. Degrades to ""
+    instead of raising."""
+    inner = chunk.task if _has(chunk, "task") else chunk
+    if _has(inner, "status") and _is_failed(inner):
+        return ""
+    artifacts = getattr(inner, "artifacts", None) or []
+    for artifact in artifacts:
         for part in getattr(artifact, "parts", []) or []:
             text = _part_text(part)
             if text:
                 return text
-    status = getattr(inner, "status", None)
-    message = getattr(status, "message", None) or getattr(inner, "message", None)
-    # Prefer an explicit status/message; otherwise `inner` may itself be a
-    # Message (tests, direct shapes) whose parts carry the text.
-    return _message_text(message) if message is not None else _message_text(inner)
+    message = None
+    if _has(inner, "status") and _has(inner.status, "message"):
+        message = inner.status.message
+    elif _has(inner, "message"):
+        message = inner.message
+    elif _has(chunk, "message"):
+        message = chunk.message
+    if message is not None:
+        return _message_text(message)
+    # Final fallback: `inner`/`chunk` may itself BE a Message whose
+    # parts carry the text (bare-message shapes).
+    return _message_text(inner)
 
 
 def _part_text(part: object) -> str:

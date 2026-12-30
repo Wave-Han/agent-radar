@@ -275,3 +275,15 @@ def test_web_mounts_a2a_app(tmp_path):
 
 def _brief_fn2():
     return "# 假周报"
+
+
+def test_a2a_mount_url_from_env(monkeypatch):
+    # The mount follows AGENT_RADAR_A2A_PUBLIC_URL (advertised card URL);
+    # unset keeps the web app without /a2a.
+    from agent_radar.web import _a2a_mount_url
+
+    monkeypatch.delenv("AGENT_RADAR_A2A_PUBLIC_URL", raising=False)
+    assert _a2a_mount_url() is None
+    monkeypatch.setenv("AGENT_RADAR_A2A_PUBLIC_URL",
+                        "http://127.0.0.1:8001/")
+    assert _a2a_mount_url() == "http://127.0.0.1:8001/"

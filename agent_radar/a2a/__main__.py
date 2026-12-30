@@ -1,8 +1,8 @@
 """Standalone A2A server: AgentRadar on its own port (default 8001).
 
-Usage: python -m agent_radar.a2a_server  (env AGENT_RADAR_A2A_PORT).
+Usage: python -m agent_radar.a2a  (env AGENT_RADAR_A2A_PORT).
 The same agent is also mounted at /a2a by the web UI when
-AGENT_RADAR_A2A_URL is set."""
+AGENT_RADAR_A2A_PUBLIC_URL is set."""
 
 import os
 
@@ -37,12 +37,20 @@ def main() -> None:
                                  trace_dir="traces")
 
     port = int(os.environ.get("AGENT_RADAR_A2A_PORT", "8001"))
-    # Root-mounted: base url carries the trailing "/" (client POSTs it).
-    base_url = f"http://0.0.0.0:{port}/"
-    app = build_a2a_app(lambda q: orchestrator.run(q).content, base_url)
-    print(f"A2A server 就绪:{base_url.replace('0.0.0.0', '127.0.0.1')}"
-          f"(.well-known/agent-card.json)")
-    uvicorn.run(app, host="0.0.0.0", port=port)
+    # Bind loopback by default: an UNAUTHENTICATED agent on 0.0.0.0 lets
+    # LAN peers spend your LLM/search quota and persist mutations to
+    # your profile and memory through the expert tools. Set
+    # AGENT_RADAR_HOST to expose deliberately.
+    host = os.environ.get("AGENT_RADAR_HOST", "127.0.0.1")
+    # The card must advertise a CLIENT-reachable URL — decoupled from
+    # the bind address (0.0.0.0 is not a client address; behind Docker
+    # you set this to the real host).
+    public_url = os.environ.get(
+        "AGENT_RADAR_A2A_PUBLIC_URL", f"http://127.0.0.1:{port}/")
+    app = build_a2a_app(lambda q: orchestrator.run(q).content, public_url)
+    print(f"A2A server 就绪:{public_url}(.well-known/agent-card.json),"
+          f"绑定 {host}:{port}")
+    uvicorn.run(app, host=host, port=port)
 
 
 if __name__ == "__main__":

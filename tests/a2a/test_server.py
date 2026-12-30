@@ -96,3 +96,107 @@ def test_build_a2a_app_returns_starlette_app():
 
     app = build_a2a_app(lambda q: "答", "http://127.0.0.1:8000/a2a")
     assert isinstance(app, Starlette)
+
+
+def test_extract_answer_from_stream_response_message_form():
+    # Review finding: proto-plus returns a DEFAULT empty Task for unset
+    # fields (not AttributeError), so the getattr fallback never fired —
+    # StreamResponse(message=...) yielded "" for real external agents.
+    from a2a.helpers import new_text_message
+    from a2a.types import StreamResponse
+
+    chunk = StreamResponse(message=new_text_message("外部agent的真实回答"))
+    assert extract_answer(chunk) == "外部agent的真实回答"
+
+
+def test_extract_answer_stream_response_with_task_and_message_both():
+    # Artifacts take priority when both are set on a StreamResponse.
+    from a2a.helpers import new_text_message, new_text_part
+    from a2a.types import (
+        Artifact, StreamResponse, Task, TaskState, TaskStatus,
+    )
+
+    task = Task(
+        id="t", context_id="c",
+        status=TaskStatus(state=TaskState.TASK_STATE_COMPLETED),
+        artifacts=[Artifact(parts=[
+            new_text_part(text="答案", media_type="text/plain")])],
+    )
+    chunk = StreamResponse(
+        message=new_text_message("干扰消息"),
+        task=task,
+    )
+    assert extract_answer(chunk) == "答案"
+
+
+def test_extract_answer_does_not_return_failed_status_text():
+    # A FAILED task's status message ("内部错误: ...") must not be served
+    # to the model as if it were the agent's answer.
+    from a2a.helpers import new_text_message
+    from a2a.types import StreamResponse, Task, TaskState, TaskStatus
+
+    failed = Task(
+        id="t", context_id="c",
+        status=TaskStatus(
+            state=TaskState.TASK_STATE_FAILED,
+            message=new_text_message("内部错误: 模型不可用"),
+        ),
+    )
+    chunk = StreamResponse(task=failed)
+    assert extract_answer(chunk) == ""
+
+
+def test_card_skills_match_dimensions_constant():
+    # Review finding: comparing against a hardcoded literal does not
+    # guard anything — the point is drift detection against DIMENSIONS.
+    from agent_radar.agent.experts import DIMENSIONS
+    card = build_agent_card("http://127.0.0.1:8000/a2a")
+    assert {s.id for s in card.skills} == set(DIMENSIONS)
+
+
+def test_executor_does_not_block_the_event_loop():
+    # Review finding: the sync answer_fn must be offloaded (to_thread) —
+    # a blocking call freezes the whole server loop while the
+    # orchestrator runs. Deterministic order: a 0.1s heartbeat must
+    # complete BEFORE a 0.8s blocking answer_fn finishes; if the loop is
+    # blocked the order flips.
+    import asyncio
+    import time
+    from types import SimpleNamespace
+
+    from a2a.helpers import new_text_message
+    from a2a.types import Role
+
+    order = []
+
+    def slow_answer(q):
+        time.sleep(0.8)
+        return "慢答"
+
+    executor = RadarAgentExecutor(slow_answer)
+    ctx = SimpleNamespace(
+        current_task=None,
+        message=new_text_message("问题", role=Role.ROLE_USER))
+
+    class _Q:
+        def __init__(self):
+            self.events = []
+
+        async def enqueue_event(self, event):
+            self.events.append(event)
+
+    queue = _Q()
+
+    async def heartbeat():
+        await asyncio.sleep(0.1)
+        order.append("heartbeat-done")
+
+    async def execute_wrap():
+        await executor.execute(ctx, queue)
+        order.append("execute-done")
+
+    async def runner():
+        await asyncio.gather(execute_wrap(), heartbeat())
+
+    asyncio.run(runner())
+    assert order == ["heartbeat-done", "execute-done"]
