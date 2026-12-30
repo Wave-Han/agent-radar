@@ -89,10 +89,16 @@ class TraceCollector:
                     encoding="utf-8",
                 )
                 os.replace(tmp, self._dir / f"{self.trace_id}.jsonl")
-                self._prune_old_files()
             except OSError as e:  # noqa: BLE001 - observability degrades, never breaks
                 print(f"[trace] write failed for {self.trace_id}: {e}",
                       file=sys.stderr)
+            # Prune runs OUTSIDE the write try: a stat race during pruning
+            # used to be misattributed as "write failed" for a write that
+            # had succeeded. Retention is best-effort and stays silent.
+            try:
+                self._prune_old_files()
+            except OSError:
+                pass  # best-effort retention, never a fake write failure
         return trace
 
     def _prune_old_files(self) -> None:

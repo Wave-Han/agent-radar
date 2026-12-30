@@ -28,6 +28,11 @@ class ChatIn(BaseModel):
 
 
 
+def _frontend_dist() -> Path:
+    """The built React frontend directory (vite build output)."""
+    return Path(__file__).resolve().parent.parent / "frontend" / "dist"
+
+
 def _a2a_mount_url() -> str | None:
     """The advertised A2A card URL, or None to keep the web app unmounted.
 
@@ -88,9 +93,14 @@ def build_app(orchestrator, brief_fn, trace_dir: str = "traces",
         return record
 
     # ── SPA: serve the built React frontend (round 22b) ──────────────
-    # The catch-all must be registered LAST so /api/*, /chat, /brief win.
-    dist = Path(__file__).resolve().parent.parent / "frontend" / "dist"
-    if dist.is_dir():
+    # Route mechanics: specific routes above always win; a path
+    # matching /chat or /brief with the wrong METHOD yields
+    # Match.PARTIAL and the router keeps scanning to a full match
+    # — POST endpoints are not shadowed by the catch-all.
+    dist = _frontend_dist()
+    # Both dirs required: a half-built dist (missing assets/) used to
+    # crash the StaticFiles mount — degrade to the hint route instead.
+    if dist.is_dir() and (dist / "assets").is_dir():
         app.mount("/assets", StaticFiles(directory=str(dist / "assets")),
                   name="assets")
 

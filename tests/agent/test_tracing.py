@@ -83,3 +83,20 @@ def test_finish_swallows_write_errors_and_returns_trace(tmp_path, capsys):
         trace = c.finish()  # must not raise
     assert len(trace["events"]) == 1
     assert "disk full" in capsys.readouterr().err
+
+
+def test_prune_failure_is_not_misattributed_as_write_failure(tmp_path, capsys, monkeypatch):
+    # 22a deferred: prune ran inside the write try/except OSError — a
+    # stat race during pruning printed "[trace] write failed" for a
+    # write that had succeeded. Prune failures must stay silent.
+    from agent_radar.agent import tracing
+
+    def racing_prune(self):
+        raise OSError("stat race")
+
+    monkeypatch.setattr(tracing.TraceCollector, "_prune_old_files", racing_prune)
+    c = tracing.TraceCollector(trace_dir=str(tmp_path))
+    c.emit("run.start", tracing.new_span_id(), "", "run", {})
+    c.finish()  # must not raise; write itself succeeded
+    assert "write failed" not in capsys.readouterr().err
+    assert list(tmp_path.glob("*.jsonl"))  # the trace file exists
