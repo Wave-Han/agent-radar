@@ -73,44 +73,41 @@ def load_eval(eval_id: str,
 
 
 def list_evals(limit: int = 50,
-               results_dir: str = EVAL_RESULTS_DIR) -> list[dict]:
-    """Newest-first eval metadata, scanned from disk."""
+               results_dir: str = EVAL_RESULTS_DIR,
+               kind: str | None = None) -> list[dict]:
+    """Newest-first eval metadata, scanned from disk.
+
+    kind filters BEFORE the limit is applied (a global truncate-then-
+    filter would drop the newest record of a rare kind)."""
     directory = Path(results_dir)
     if not directory.is_dir():
         return []
-
-    def _sort_key(path: Path):
-        try:
-            record = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            record = {}
-        if not isinstance(record, dict):
-            record = {}  # non-object JSON (arrays/null) must not crash .get
-        # Deterministic ordering: epoch (wall clock) then in-process seq;
-        # name is the last resort for records from other processes.
-        return (record.get("epoch") or path.stat().st_mtime,
-                record.get("seq", 0), path.name)
-
-    files = sorted(
-        (p for p in directory.glob("*.json") if p.is_file()),
-        key=_sort_key,
-        reverse=True,
-    )[:limit]
-    items = []
-    for path in files:
+    records: list[tuple[Path, dict]] = []
+    for path in directory.glob("*.json"):
+        if not path.is_file():
+            continue
         try:
             record = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             continue
         if not isinstance(record, dict):
             continue  # corrupt / non-object file: skip, never 500
-        items.append({
-            "id": record.get("id", path.stem),
-            "kind": record.get("kind", "?"),
-            "timestamp": record.get("timestamp", ""),
-            "accuracy": record.get("accuracy", 0.0),
-        })
-    return items
+        if kind is not None and record.get("kind") != kind:
+            continue
+        records.append((path, record))
+    # Deterministic ordering: epoch (wall clock) then in-process seq;
+    # name is the last resort for records from other processes.
+    records.sort(
+        key=lambda pr: (pr[1].get("epoch") or pr[0].stat().st_mtime,
+                        pr[1].get("seq", 0), pr[0].name),
+        reverse=True,
+    )
+    return [{
+        "id": record.get("id", path.stem),
+        "kind": record.get("kind", "?"),
+        "timestamp": record.get("timestamp", ""),
+        "accuracy": record.get("accuracy", 0.0),
+    } for path, record in records[:limit]]
 
 
 def diff_evals(a: dict, b: dict) -> dict:
