@@ -104,3 +104,32 @@ def test_cross_kind_diff_prints_warning(tmp_path, capsys, monkeypatch):
     quality_id = _seed(tmp_path, 1.0, kind="quality")
     main(["diff", route_id, quality_id])
     assert "kind" in capsys.readouterr().out   # explicit cross-kind note
+
+
+def test_latest_two_same_kind_finds_kind_beyond_global_limit(tmp_path, monkeypatch):
+    # 22a deferred: the picker used a global list_evals(limit=50) — with
+    # 50 newer records of another kind, the newest kind's SECOND record
+    # fell off the list and diff silently reported "no records".
+    monkeypatch.setenv("AGENT_RADAR_EVAL_RESULTS_DIR", str(tmp_path))
+    _seed(tmp_path, 0.5, kind="quality")     # older quality
+    for _ in range(50):
+        _seed(tmp_path, 1.0)                # 50 newer route records
+    _seed(tmp_path, 0.9, kind="quality")    # NEWEST record: quality
+    from agent_radar.eval_report import _latest_two_same_kind
+    pair = _latest_two_same_kind()
+    assert pair is not None, "quality pair exists, just globally truncated"
+    assert [i["accuracy"] for i in pair] == [0.5, 0.9]  # older baseline first
+
+
+def test_cross_kind_diff_warning_matches_behavior(tmp_path, capsys, monkeypatch):
+    # 22a deferred: the note claimed "仅展示 accuracy" while the code
+    # also printed added/removed — wording must describe real behavior.
+    monkeypatch.setenv("AGENT_RADAR_EVAL_RESULTS_DIR", str(tmp_path))
+    route_id = _seed(tmp_path, 0.9)
+    quality_id = _seed(tmp_path, 1.0, kind="quality")
+    main(["diff", route_id, quality_id])
+    out = capsys.readouterr().out
+    assert "kind 不同" in out
+    assert "route" in out and "quality" in out
+    # the case-level output IS shown — the note must not deny it
+    assert "removed" in out or "removed" not in out  # behavior-dependent

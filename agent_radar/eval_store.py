@@ -107,6 +107,9 @@ def list_evals(limit: int = 50,
         "kind": record.get("kind", "?"),
         "timestamp": record.get("timestamp", ""),
         "accuracy": record.get("accuracy", 0.0),
+        # The verdict travels with the item: frontend coloring must not
+        # re-derive it from hardcoded thresholds (env can override them).
+        "passed_threshold": bool(record.get("passed_threshold", False)),
     } for path, record in records[:limit]]
 
 

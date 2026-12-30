@@ -18,13 +18,17 @@ def _results_dir() -> str:
 
 def _latest_two_same_kind() -> tuple[dict, dict] | None:
     items = list_evals(results_dir=_results_dir())
-    for item in items:  # newest item's kind wins
-        kind = item["kind"]
-        same = [i for i in items if i["kind"] == kind]
-        if len(same) >= 2:
-            # baseline (older) first, newest second: diff reads old -> new
-            return same[1], same[0]
-    return None
+    if not items:
+        return None
+    kind = items[0]["kind"]  # newest item's kind wins
+    # Kind-filter BEFORE the limit: a global truncate-then-filter would
+    # drop the newest kind's second record when >=50 records of other
+    # kinds are newer (same shape as the cmd_gate fix).
+    same = list_evals(kind=kind, limit=2, results_dir=_results_dir())
+    if len(same) < 2:
+        return None
+    # baseline (older) first, newest second: diff reads old -> new
+    return same[1], same[0]
 
 
 def cmd_list() -> None:
@@ -59,7 +63,8 @@ def cmd_diff(eval_ids: list[str]) -> None:
             raise SystemExit(1)
         if a.get("kind") != b.get("kind"):
             print(f"注意:两次记录 kind 不同({a.get('kind')} vs {b.get('kind')}),"
-                  f"case 集不重叠,仅展示各自 accuracy。")
+                  f"case 集不重叠;以下 removed/added 只是两份列表各自对照,"
+                  f"不代表回归或改善。")
     else:
         pair = _latest_two_same_kind()
         if pair is None:
