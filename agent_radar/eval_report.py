@@ -12,6 +12,12 @@ from agent_radar.eval_store import (
 )
 
 
+# The gate requires every one of these kinds to be present and passing;
+# adding a fourth kind means editing ONLY this tuple (+ a default in
+# eval_store.default_thresholds).
+_GATE_KINDS = ("route", "quality", "multi_turn")
+
+
 def _results_dir() -> str:
     return os.environ.get("AGENT_RADAR_EVAL_RESULTS_DIR", EVAL_RESULTS_DIR)
 
@@ -93,7 +99,7 @@ def cmd_gate() -> None:
     # record is never pushed off the list by newer records of other kinds.
     latest: dict[str, dict] = {}
     missing = []
-    for kind in ("route", "quality", "multi_turn"):
+    for kind in _GATE_KINDS:
         items = list_evals(kind=kind, limit=1, results_dir=_results_dir())
         if items:
             latest[kind] = items[0]
@@ -103,7 +109,7 @@ def cmd_gate() -> None:
         print(f"缺少 eval 类别: {', '.join(missing)} — 先运行对应 eval 再执行门禁。")
         raise SystemExit(1)
     failed = []
-    for kind in ("route", "quality", "multi_turn"):
+    for kind in _GATE_KINDS:
         record = load_eval(latest[kind]["id"], results_dir=_results_dir())
         if record is None or not gate(record):
             failed.append(latest[kind])
@@ -112,7 +118,7 @@ def cmd_gate() -> None:
             print(f"红牌: {item['kind']} eval {item['id']} "
                   f"accuracy={item['accuracy']} 低于阈值")
         raise SystemExit(1)
-    print("PASS(绿牌): route / quality / multi_turn 均达阈值")
+    print(f"PASS(绿牌): {' / '.join(_GATE_KINDS)} 均达阈值")
 
 
 def main(argv: list[str] | None = None) -> None:

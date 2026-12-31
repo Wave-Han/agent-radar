@@ -72,11 +72,14 @@ def test_long_turn_one_answer_not_compacted():
     assert history[-1]["content"] == long_answer
 
 
-def test_build_transcript_sections_both_turns():
-    text = build_transcript("问一", "答一", "问二", "答二")
+def test_build_transcript_turn_one_full_turn_two_question_only():
+    # Turn 2's ANSWER travels in judge_answer's answer slot — the
+    # transcript must NOT duplicate it (token doubling).
+    text = build_transcript("问一", "答一", "问二")
     assert "第一轮" in text and "第二轮" in text
     assert "问一" in text and "答一" in text
-    assert "问二" in text and "答二" in text
+    assert "问二" in text
+    assert "答二" not in text
 
 
 def test_judge_receives_two_turn_transcript():
@@ -87,7 +90,10 @@ def test_judge_receives_two_turn_transcript():
     run_multi_turn_evals(orch, judge_client, cases=[MULTI_TURN_CASES[0]])
     prompt = judge_client.seen_prompts[0]
     assert "第一轮" in prompt and "第二轮" in prompt
-    assert "答一内容" in prompt and "答二内容" in prompt
+    assert "答一内容" in prompt  # turn-1 full (continuity reference)
+    assert "答二内容" in prompt  # turn-2 answer via the answer slot
+    # and the prompt contains it exactly ONCE (no transcript duplication)
+    assert prompt.count("答二内容") == 1
 
 
 def test_summary_structure_and_preview_truncation():
@@ -143,3 +149,14 @@ def test_main_persists_multi_turn_eval(tmp_path, monkeypatch):
     assert saved["passed_threshold"] is False  # 1/3 < 0.7
     # `passed` derived in main from the judge data
     assert saved["cases"][0]["passed"] is False
+
+
+def test_archive_includes_turn1_context_for_audit():
+    # A red continuity flag must be auditable without re-running the
+    # eval: the record carries turn-1 question + answer preview.
+    orch = _RecordingOrch(["turn1 完整回答", "turn2 承接回答"])
+    summary = run_multi_turn_evals(orch, _FakeJudgeClient(),
+                                    cases=[MULTI_TURN_CASES[0]])
+    case = summary["cases"][0]
+    assert case["turn1_question"] == MULTI_TURN_CASES[0]["turn1"]["question"]
+    assert case["turn1_preview"] == "turn1 完整回答"

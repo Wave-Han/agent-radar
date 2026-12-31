@@ -56,20 +56,22 @@ MULTI_TURN_CASES = [
     },
 ]
 
-# Structured two-turn transcript: the judge needs BOTH turns in clearly
-# separated sections — continuity is only judgeable against the prior
-# context. Fed through judge_answer's `question` slot.
+# Structured transcript fed through judge_answer's `question` slot:
+# turn 1 IN FULL (question + answer — the continuity reference), turn 2
+# QUESTION ONLY — the turn-2 answer goes in judge_answer's answer slot,
+# otherwise it would appear twice and double the judge tokens.
 MULTI_JUDGE_PROMPT = (
     "【第一轮】\n用户:{turn1_q}\n回答:{turn1_a}\n\n"
-    "【第二轮】\n用户:{turn2_q}\n回答:{turn2_a}"
+    "【第二轮的问题(待判回答见下方回答栏)】\n用户:{turn2_q}"
 )
 
 
-def build_transcript(turn1_q: str, turn1_a: str,
-                     turn2_q: str, turn2_a: str) -> str:
-    """Assemble the two-turn transcript with explicit section markers."""
+def build_transcript(turn1_q: str, turn1_a: str, turn2_q: str) -> str:
+    """Assemble the judge transcript: turn 1 in full (continuity
+    reference) + the turn-2 question. The turn-2 ANSWER travels in
+    judge_answer's answer slot — not duplicated here."""
     return MULTI_JUDGE_PROMPT.format(
-        turn1_q=turn1_q, turn1_a=turn1_a, turn2_q=turn2_q, turn2_a=turn2_a,
+        turn1_q=turn1_q, turn1_a=turn1_a, turn2_q=turn2_q,
     )
 
 
@@ -80,9 +82,10 @@ def run_multi_turn_evals(orchestrator, client, cases=None) -> dict:
     cases = MULTI_TURN_CASES if cases is None else cases
     summaries = []
     for case in cases:
-        # Fresh history per case; max_chars generous so a long real turn-1
-        # answer stays verbatim (default 6000 would compact it into a
-        # mechanical summary and continuity criteria would false-red).
+        # Fresh history per case. The verbatim guarantee for a 2-turn case
+        # comes from the compaction FLOOR-OF-1 (a single pair is never
+        # compacted at any max_chars), not from this explicit budget —
+        # max_chars=20000 is belt-and-suspenders for future 3+ turn cases.
         history = ConversationHistory(max_pairs=8, keep_pairs=3,
                                        max_chars=20_000)
         q1 = case["turn1"]["question"]
@@ -90,12 +93,18 @@ def run_multi_turn_evals(orchestrator, client, cases=None) -> dict:
         history.append_turn(q1, ans1.content)
         q2 = case["turn2"]["question"]
         ans2 = orchestrator.run(q2, history=history.messages())
-        transcript = build_transcript(q1, ans1.content, q2, ans2.content)
+        transcript = build_transcript(q1, ans1.content, q2)
         judge = judge_answer(
             client, transcript, case["turn2"]["criteria"], ans2.content)
         previews = (ans2.content[:200] + "...") if len(ans2.content) > 200 else ans2.content
+        turn1_preview = (
+            ans1.content[:200] + "...") if len(ans1.content) > 200 else ans1.content
         summaries.append({
             "question": q2,
+            # Turn-1 context travels with the record: a red continuity
+            # flag must be auditable without re-running the eval.
+            "turn1_question": q1,
+            "turn1_preview": turn1_preview,
             "tools_used": ans2.tools_used,
             "total_tokens": ans2.total_tokens,
             "answer_preview": previews,
@@ -141,13 +150,12 @@ def main() -> None:
     ensure_utf8_stdout()
     from agent_radar.agent.orchestrator import Orchestrator
     from agent_radar.cli import build_client, build_registry
-    from agent_radar.config import load_config as _load
     from agent_radar.data.github_client import GitHubClient
     from agent_radar.data.search_client import ZhipuSearchClient
     from agent_radar.llm.client import ZhipuEmbeddingClient
     from agent_radar.store.db import get_connection, init_db
 
-    config = _load()
+    config = load_config()
     if not config.zhipu_api_key:
         raise SystemExit("缺少 ZHIPU_API_KEY,请在 .env 中配置(参考 .env.example)。")
 

@@ -158,7 +158,8 @@ async def _a2a_ask(question: str, agent_url: str) -> str:
 def _build_ask_fn(config: Config):
     """ask_fn for the ask_agent tool: A2A consultation over the wire.
 
-    None when AGENT_RADAR_A2A_URL is unset (tool not registered)."""
+    None when AGENT_RADAR_A2A_URL is unset (tool registered, degrades
+    via its observation)."""
     import os
 
     base = os.environ.get("AGENT_RADAR_A2A_URL")

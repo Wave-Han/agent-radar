@@ -19,7 +19,7 @@ _SAVE_SEQ = itertools.count(1)
 
 
 def default_thresholds() -> dict:
-    """Gate thresholds; env-overridable (route >= 0.9, quality >= 0.7)."""
+    """Gate thresholds; env-overridable (route >= 0.9, quality/multi_turn >= 0.7)."""
     return {
         "route": float(os.environ.get("AGENT_RADAR_EVAL_ROUTE_THRESHOLD",
                                       "0.9")),

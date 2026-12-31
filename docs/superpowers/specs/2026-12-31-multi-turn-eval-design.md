@@ -1,7 +1,7 @@
 # 多轮上下文评测(Multi-Turn Eval)设计文档
 
 - 日期: 2026-12-31
-- 状态: Implemented(真实跑 9/9;实测发现并修复 22c 工具注册地雷)
+- 状态: Implemented(真实跑 9/9 ×3 次:降级态/满血态/终审修复态;终审后修正:judge 转录去重(turn2 答案只进 answer 槽)、存档携带 turn1 上下文、绿牌文案/gate kind 动态化、徽章映射表、floor-of-1 才是防压缩真守护)
 - 关联: learning-map 第 24 轮;补第 21 轮(上下文工程)的评测覆盖缺口;复用第 20 轮 eval_store/gate 基建
 
 ## 1. 背景

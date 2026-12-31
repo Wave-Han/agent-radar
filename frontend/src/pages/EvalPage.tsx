@@ -4,13 +4,18 @@ import type { EvalListItem, EvalRecord } from "../api/types";
 import { alignEvals } from "../api/align";
 import { getEval, getEvals } from "../api/client";
 
+// Badge colors per kind (spec round 24: map, not a two-kind ternary).
+const KIND_COLORS: Record<string, string> = {
+  route: "border-info/40 text-info",
+  quality: "border-warn/40 text-warn",
+  multi_turn: "border-accent/40 text-accent",
+};
+
 function KindBadge({ kind }: { kind: string }) {
   return (
     <span
       className={`rounded border px-1.5 py-0.5 font-mono text-xs ${
-        kind === "route"
-          ? "border-info/40 text-info"
-          : "border-warn/40 text-warn"
+        KIND_COLORS[kind] ?? "border-border text-text-dim"
       }`}
     >
       {kind}
