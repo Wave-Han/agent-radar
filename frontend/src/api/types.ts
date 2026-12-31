@@ -37,7 +37,7 @@ export interface EvalCase {
 
 export interface EvalRecord {
   id: string;
-  kind: "route" | "quality";
+  kind: "route" | "quality" | "multi_turn";
   timestamp: string;
   models: Record<string, string>;
   thresholds: Record<string, number>;

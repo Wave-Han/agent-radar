@@ -21,6 +21,11 @@ jobs:
           # os.environ, not the Actions context — without this mapping
           # github_stats falls back to anonymous rate limits.
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: multi-turn evals (context continuity)
+        run: python -m agent_radar.eval_multi
+        env:
+          ZHIPU_API_KEY: ${{ secrets.ZHIPU_API_KEY }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - name: diff vs previous run
         run: python -m agent_radar.eval_report diff
       - name: gate (threshold check — red = failure)

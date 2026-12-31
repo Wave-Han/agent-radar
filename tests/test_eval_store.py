@@ -137,3 +137,12 @@ def test_list_evals_returns_passed_threshold(tmp_path):
               results_dir=str(tmp_path))
     items = list_evals(results_dir=str(tmp_path))
     assert items[0]["passed_threshold"] is True  # newest first
+
+
+def test_default_thresholds_include_multi_turn(monkeypatch):
+    monkeypatch.delenv("AGENT_RADAR_EVAL_MULTI_THRESHOLD", raising=False)
+    t = default_thresholds()
+    assert t["multi_turn"] == 0.7
+    assert t["route"] == 0.9 and t["quality"] == 0.7
+    monkeypatch.setenv("AGENT_RADAR_EVAL_MULTI_THRESHOLD", "0.85")
+    assert default_thresholds()["multi_turn"] == 0.85

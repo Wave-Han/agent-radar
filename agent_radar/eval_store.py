@@ -25,6 +25,8 @@ def default_thresholds() -> dict:
                                       "0.9")),
         "quality": float(os.environ.get("AGENT_RADAR_EVAL_QUALITY_THRESHOLD",
                                         "0.7")),
+        "multi_turn": float(os.environ.get(
+            "AGENT_RADAR_EVAL_MULTI_THRESHOLD", "0.7")),
     }
 
 
