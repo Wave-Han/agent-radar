@@ -24,3 +24,11 @@ def test_empty_answer_degrades():
     tool = make_tool(lambda q, url: "  ")
     out = tool(question="q", agent_url="http://x/a2a/")
     assert "空" in out
+
+
+def test_none_ask_fn_returns_configured_observation():
+    # Same landmine class as web_search: ask_agent must be registrable
+    # without a configured A2A URL (observation, never a crash).
+    tool = make_tool(None)
+    out = tool(question="q", agent_url="http://x/a2a/")
+    assert "未配置" in out

@@ -59,3 +59,12 @@ def test_empty_results_returns_graceful_message():
     tool = make_tool(_fake_searcher([]))
     out = tool(query="冷门查询")
     assert "无" in out
+
+
+def test_none_searcher_returns_configured_observation():
+    # 22c landmine fix: EXPERT_TOOLS includes web_search unconditionally,
+    # so the registry must too — an unconfigured tool returns a graceful
+    # observation instead of crashing subset() at routing time.
+    tool = make_tool(None)
+    out = tool(query="任何问题")
+    assert "未配置" in out

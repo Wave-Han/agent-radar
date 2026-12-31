@@ -14,7 +14,7 @@ from agent_radar.config import ensure_utf8_stdout, load_config
 from agent_radar.eval_store import list_evals, load_eval
 
 _TRACE_ID_RE = re.compile(r"[0-9a-f]{8}-\d{14}")
-_EVAL_ID_RE = re.compile(r"(route|quality)-[0-9a-f]{8}-\d{14}")
+_EVAL_ID_RE = re.compile(r"(route|quality|multi_turn)-[0-9a-f]{8}-\d{14}")
 
 
 class ChatIn(BaseModel):

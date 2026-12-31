@@ -301,3 +301,23 @@ def test_half_built_dist_falls_back_to_hint(tmp_path, monkeypatch):
     client = TestClient(app)
     assert client.get("/").status_code == 200
     assert client.get("/api/traces").status_code == 200  # API alive
+
+
+def test_api_evals_allows_multi_turn_prefix(tmp_path):
+    # Round 24: _EVAL_ID_RE extends to multi_turn or the detail endpoint
+    # 404s every new-kind record (spec gap caught by the design reviewer).
+    from agent_radar.eval_store import save_eval
+
+    save_eval("multi_turn", {"accuracy": 1.0, "cases": [
+        {"question": "q1", "passed": True}]},
+        models={}, thresholds={"multi_turn": 0.7},
+        results_dir=str(tmp_path))
+    app = build_app(_FakeOrch(), _brief_fn,
+                    trace_dir=str(tmp_path / "no-traces"),
+                    eval_results_dir=str(tmp_path))
+    client = TestClient(app)
+    items = client.get("/api/evals").json()
+    assert items[0]["kind"] == "multi_turn"
+    detail = client.get(f"/api/evals/{items[0]['id']}")
+    assert detail.status_code == 200
+    assert detail.json()["cases"][0]["question"] == "q1"

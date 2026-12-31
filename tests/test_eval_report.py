@@ -5,10 +5,14 @@ from agent_radar.eval_store import save_eval
 
 
 def _seed(tmp_path, acc, kind="route", cases=()):
+    # thresholds must cover every kind: a record missing its own kind's
+    # threshold makes gate() return False even at accuracy 1.0.
     return save_eval(kind, {"accuracy": acc, "cases": list(cases),
                             "total": len(cases),
                             "passed": int(acc * max(len(cases), 1))},
-                     models={}, thresholds={"route": 0.9, "quality": 0.7},
+                     models={},
+                     thresholds={"route": 0.9, "quality": 0.7,
+                                 "multi_turn": 0.7},
                      results_dir=str(tmp_path))
 
 
@@ -21,10 +25,16 @@ def test_diff_prints_regression_marker(tmp_path, capsys, monkeypatch):
     assert "PASS→FAIL" in out and "q1" in out
 
 
+def _seed_three_kinds(tmp_path):
+    _seed(tmp_path, 1.0)                       # route
+    _seed(tmp_path, 1.0, kind="quality")        # quality
+    _seed(tmp_path, 1.0, kind="multi_turn")     # multi_turn
+
+
 def test_gate_green(tmp_path, capsys, monkeypatch):
+    # Round 24: three kinds must all be present and passing.
     monkeypatch.setenv("AGENT_RADAR_EVAL_RESULTS_DIR", str(tmp_path))
-    _seed(tmp_path, 1.0)
-    _seed(tmp_path, 1.0, kind="quality")
+    _seed_three_kinds(tmp_path)
     main(["gate"])
     assert "PASS" in capsys.readouterr().out
 
@@ -95,6 +105,7 @@ def test_gate_finds_old_route_among_many_quality_runs(tmp_path, monkeypatch):
     _seed(tmp_path, 1.0)                       # the lone route (oldest)
     for _ in range(60):
         _seed(tmp_path, 0.9, kind="quality")   # 60 newer quality records
+    _seed(tmp_path, 1.0, kind="multi_turn")    # third kind present
     main(["gate"])  # must not SystemExit about missing route
 
 
@@ -150,3 +161,23 @@ def test_latest_two_same_kind_returns_none_when_newest_kind_singular(tmp_path, m
     from agent_radar.eval_report import _latest_two_same_kind
     pair = _latest_two_same_kind()
     assert pair is None  # quality lacks a second record — no fallback
+
+
+def test_gate_requires_all_three_kinds(tmp_path, monkeypatch):
+    # Round 24: gate is three-way — a missing multi_turn record is a red
+    # flag, not silently ignored.
+    monkeypatch.setenv("AGENT_RADAR_EVAL_RESULTS_DIR", str(tmp_path))
+    _seed(tmp_path, 1.0)                      # route only
+    _seed(tmp_path, 1.0, kind="quality")
+    with pytest.raises(SystemExit) as e:
+        main(["gate"])
+    assert e.value.code != 0
+
+
+def test_gate_green_with_all_three_kinds(tmp_path, capsys, monkeypatch):
+    # Replaces the old two-kind green: seeds all three, gate passes.
+    monkeypatch.setenv("AGENT_RADAR_EVAL_RESULTS_DIR", str(tmp_path))
+    _seed_three_kinds(tmp_path)
+    main(["gate"])
+    out = capsys.readouterr().out
+    assert "multi_turn" in out  # dynamic green message names all kinds
