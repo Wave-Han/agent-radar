@@ -14,8 +14,10 @@ def test_build_registry_registers_all_tools(tmp_db):
         "github_stats", "read_profile", "update_profile",
         "read_memory", "write_memory", "search_docs",
     } <= set(reg.names())
-    # Without a searcher the search tool is not registered (graceful degrade).
-    assert "web_search" not in reg.names()
+    # Round-24 landmine fix: tools register unconditionally now; the
+    # unconfigured ones degrade via observations.
+    assert "web_search" in reg.names()
+    assert "ask_agent" in reg.names()
 
 
 def test_build_registry_registers_web_search_with_searcher(tmp_db):
@@ -235,11 +237,6 @@ def test_build_registry_registers_ask_agent_with_ask_fn(tmp_db):
     assert "ask_agent" in reg.names()
 
 
-def test_build_registry_skips_ask_agent_without_ask_fn(tmp_db):
-    init_db(tmp_db)
-    reg = cli.build_registry(tmp_db, GitHubClient())
-    assert "ask_agent" not in reg.names()
-
 
 def test_build_ask_fn_none_without_env(monkeypatch):
     monkeypatch.delenv("AGENT_RADAR_A2A_URL", raising=False)
@@ -268,3 +265,14 @@ def test_build_ask_fn_passes_url_through(monkeypatch):
     # Pass-through contract: the wrapper adds no normalization (the
     # slash semantics live in the advertised card URL).
     assert calls["url"] == "http://127.0.0.1:8001"
+
+
+def test_build_registry_always_registers_web_search_and_ask_agent(tmp_db):
+    # The subset() fail-fast + conditional registration combination
+    # crashed any wiring that omitted searcher/ask_fn (22c landmine,
+    # caught live by the round-24 real run). Both tools are now
+    # registered unconditionally and degrade via observations.
+    init_db(tmp_db)
+    reg = cli.build_registry(tmp_db, GitHubClient())  # no searcher/ask_fn
+    assert "web_search" in reg.names()
+    assert "ask_agent" in reg.names()

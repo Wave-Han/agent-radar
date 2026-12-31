@@ -38,7 +38,17 @@ def make_tool(searcher):
 
     The run() signature tolerates extra model-sent kwargs (models may add
     plugin-style params like search_engine) and coerces string counts.
+
+    None searcher registers a degraded observation: EXPERT_TOOLS includes
+    web_search unconditionally, so registration must be too (else subset()
+    KeyErrors at routing time — the 22c landmine).
     """
+    if searcher is None:
+        def run_unconfigured(query: str, count: int = 5,
+                             **_extra_model_kwargs) -> str:
+            return ("web_search 未配置(缺少 ZHIPU_API_KEY 或搜索服务不可用)。"
+                    "请基于已有知识回答并明确说明数据非实时。")
+        return run_unconfigured
     search_fn = searcher if callable(searcher) else searcher.search
 
     def run(query: str, count: int = 5, **_extra_model_kwargs) -> str:

@@ -105,3 +105,41 @@ def test_summary_structure_and_preview_truncation():
     assert "total_criteria" in summary and "passed_criteria" in summary
     # `passed` derivation happens in main (mirror eval_quality timing)
     assert "passed" not in case
+
+def test_main_persists_multi_turn_eval(tmp_path, monkeypatch):
+    # Mirror of eval_quality's main test: monkeypatched runner + config,
+    # assert the multi_turn record lands with `passed` derived in main.
+    import json
+
+    import agent_radar.eval_multi as em
+    from agent_radar.config import Config
+
+    fake_summary = {
+        "cases": [{
+            "question": "q2",
+            "tools_used": [],
+            "total_tokens": 0,
+            "answer_preview": "承接的答案",
+            "judge": {"passed": 1, "total": 3, "results": [True, False, False]},
+        }],
+        "total_criteria": 3,
+        "passed_criteria": 1,
+        "accuracy": 1 / 3,
+    }
+    monkeypatch.setattr(em, "run_multi_turn_evals",
+                        lambda orch, client, cases=None: fake_summary)
+    monkeypatch.setattr(
+        "agent_radar.config.load_config",
+        lambda *a, **k: Config(zhipu_api_key="k", github_token=None,
+                               model="glm-5.3", db_path=str(tmp_path / "x.db")))
+    monkeypatch.setenv("AGENT_RADAR_EVAL_RESULTS_DIR",
+                        str(tmp_path / "evals"))
+    em.main()
+    files = list((tmp_path / "evals").glob("multi_turn-*.json"))
+    assert len(files) == 1
+    saved = json.loads(files[0].read_text(encoding="utf-8"))
+    assert saved["kind"] == "multi_turn"
+    assert saved["accuracy"] == 1 / 3
+    assert saved["passed_threshold"] is False  # 1/3 < 0.7
+    # `passed` derived in main from the judge data
+    assert saved["cases"][0]["passed"] is False

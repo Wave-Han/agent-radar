@@ -125,3 +125,64 @@ def print_multi_report(summary: dict) -> None:
     print(f"\n{'=' * 60}")
     acc = summary["accuracy"] * 100
     print(f"承接通过率: {summary['passed_criteria']}/{summary['total_criteria']} ({acc:.1f}%)")
+
+def main() -> None:
+    """Run the multi-turn evals against the real wiring and archive them.
+
+    `passed` per case is derived HERE (from the judge data) before
+    saving — the runner stays pure (mirror eval_quality timing)."""
+    import os
+
+    from agent_radar.config import ensure_utf8_stdout, load_config
+    from agent_radar.eval_store import (
+        EVAL_RESULTS_DIR, default_thresholds, save_eval,
+    )
+
+    ensure_utf8_stdout()
+    from agent_radar.agent.orchestrator import Orchestrator
+    from agent_radar.cli import build_client, build_registry
+    from agent_radar.config import load_config as _load
+    from agent_radar.data.github_client import GitHubClient
+    from agent_radar.data.search_client import ZhipuSearchClient
+    from agent_radar.llm.client import ZhipuEmbeddingClient
+    from agent_radar.store.db import get_connection, init_db
+
+    config = _load()
+    if not config.zhipu_api_key:
+        raise SystemExit("缺少 ZHIPU_API_KEY,请在 .env 中配置(参考 .env.example)。")
+
+    conn = get_connection(config.db_path)
+    init_db(conn)
+    client = build_client(config)
+    embedder = ZhipuEmbeddingClient(config.zhipu_api_key)
+    searcher = ZhipuSearchClient(config.zhipu_api_key)
+    registry = build_registry(conn, GitHubClient(token=config.github_token),
+                              embedder=embedder, searcher=searcher)
+    orchestrator = Orchestrator(client, registry,
+                                 max_iterations=config.max_iterations,
+                                 trace_dir="traces")
+
+    print(f"多轮评测:共 {len(MULTI_TURN_CASES)} 组 × 2 轮"
+          f"(承接质量;每组两次完整 run + 一次 judge)...\n")
+    summary = run_multi_turn_evals(orchestrator, client)
+    # Derive per-case `passed` from the judge verdicts (main-level, so the
+    # runner returns raw data and stays pure).
+    for case in summary["cases"]:
+        judge = case["judge"]
+        case["passed"] = (
+            judge["passed"] == judge["total"]
+            if judge["total"] else False)
+    print_multi_report(summary)
+    results_dir = os.environ.get("AGENT_RADAR_EVAL_RESULTS_DIR",
+                                 EVAL_RESULTS_DIR)
+    models = {"model": config.model,
+              "route_model": config.route_model or "",
+              "deepseek_model": config.deepseek_model}
+    eval_id = save_eval("multi_turn", summary, models=models,
+                        thresholds=default_thresholds(),
+                        results_dir=results_dir)
+    print(f"\n已存档 eval: {eval_id}")
+
+
+if __name__ == "__main__":
+    main()

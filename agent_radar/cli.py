@@ -31,14 +31,13 @@ def build_registry(conn, github: GitHubClient, embedder=None,
     reg.register(memory_tool.READ_SPEC, memory_tool.make_read_tool(conn, embedder))
     reg.register(memory_tool.WRITE_SPEC, memory_tool.make_write_tool(conn, embedder))
     reg.register(kb_tool.SEARCH_SPEC, kb_tool.make_tool(conn, embedder))
-    if searcher is not None:
-        # Real-time search as a first-class function tool; without a
-        # searcher the agent degrades gracefully (no live data).
-        reg.register(ws_tool.SPEC, ws_tool.make_tool(searcher))
-    if ask_fn is not None:
-        # External A2A consultation; without a configured agent URL the
-        # tool is not registered (same graceful-degrade pattern).
-        reg.register(ask_tool.SPEC, ask_tool.make_tool(ask_fn))
+    # web_search / ask_agent are registered UNCONDITIONALLY: EXPERT_TOOLS
+    # includes them unconditionally, and conditional registration made
+    # subset() KeyError at routing time in any wiring that omitted the
+    # injectable (22c landmine, caught live by the round-24 real run).
+    # Unconfigured tools degrade via their observation string.
+    reg.register(ws_tool.SPEC, ws_tool.make_tool(searcher))
+    reg.register(ask_tool.SPEC, ask_tool.make_tool(ask_fn))
     return reg
 
 

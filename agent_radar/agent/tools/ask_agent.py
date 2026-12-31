@@ -37,6 +37,13 @@ SPEC = {
 
 def make_tool(ask_fn):
     """ask_fn: callable(question: str, agent_url: str) -> str."""
+    if ask_fn is None:
+        def run_unconfigured(question: str, agent_url: str,
+                             **_extra_model_kwargs) -> str:
+            return ("ask_agent 未配置(AGENT_RADAR_A2A_URL 未设置或不可用)。"
+                    "跳过外部 agent 咨询,基于已有能力回答。")
+        return run_unconfigured
+
     def run(question: str, agent_url: str, **_extra_model_kwargs) -> str:
         try:
             answer = ask_fn(question, agent_url)

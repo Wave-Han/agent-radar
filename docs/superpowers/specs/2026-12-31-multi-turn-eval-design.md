@@ -1,7 +1,7 @@
 # 多轮上下文评测(Multi-Turn Eval)设计文档
 
 - 日期: 2026-12-31
-- 状态: Draft
+- 状态: Implemented(真实跑 9/9;实测发现并修复 22c 工具注册地雷)
 - 关联: learning-map 第 24 轮;补第 21 轮(上下文工程)的评测覆盖缺口;复用第 20 轮 eval_store/gate 基建
 
 ## 1. 背景
