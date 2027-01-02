@@ -19,15 +19,18 @@ export type ChatAction =
   | { type: "done"; traceId?: string }
   | { type: "error"; message?: string; traceId?: string }
   | { type: "fetch_fail" }
-  | { type: "reset" };
+  | { type: "reset" }
+  | { type: "load_messages"; messages: ChatMessage[]; sessionId: string }
+  | { type: "session_id"; sessionId: string };
 
 export interface ChatState {
   messages: ChatMessage[];
   streaming: boolean;
+  sessionId: string;  // round 25: bound server session
 }
 
 export function initialState(): ChatState {
-  return { messages: [], streaming: false };
+  return { messages: [], streaming: false, sessionId: "" };
 }
 
 function draft(messages: ChatMessage[]): ChatMessage[] {
@@ -78,6 +81,7 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
       const messages = draft(state.messages);
       const last = messages.at(-1)!;
       return {
+        ...state,
         streaming: false,
         messages: [
           ...messages.slice(0, -1),
@@ -89,6 +93,7 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
       const messages = draft(state.messages);
       const last = messages.at(-1)!;
       return {
+        ...state,
         streaming: false,
         messages: [
           ...messages.slice(0, -1),
@@ -107,6 +112,7 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
       const last = state.messages.at(-1);
       if (last && last.role === "user" && state.streaming) {
         return {
+          ...state,
           streaming: false,
           messages: state.messages.slice(0, -1),
         };
@@ -115,6 +121,7 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
       // never a silently-truncated bubble that looks complete.
       if (last && last.role === "assistant" && state.streaming) {
         return {
+          ...state,
           streaming: false,
           messages: [
             ...state.messages.slice(0, -1),
@@ -126,6 +133,18 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
     }
     case "reset": {
       return initialState();
+    }
+    case "load_messages": {
+      // Session switch: wholesale replacement — independent of the
+      // draft logic (a fresh draft starts on the next turn).
+      return {
+        messages: action.messages,
+        streaming: false,
+        sessionId: action.sessionId,
+      };
+    }
+    case "session_id": {
+      return { ...state, sessionId: action.sessionId };
     }
   }
 }
