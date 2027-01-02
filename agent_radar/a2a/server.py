@@ -224,10 +224,19 @@ def _is_failed(inner: object) -> bool:
 def extract_answer(chunk: object) -> str:
     """Best-effort text extraction from an A2A response chunk.
 
-    Order: task artifacts -> the task's own status message -> a bare or
-    StreamResponse-wrapped message. FAILED tasks yield "" — their status
-    text ("内部错误…") must not masquerade as an answer. Degrades to ""
-    instead of raising."""
+    Shapes, in order: StreamResponse.artifact_update (streaming delta
+    chunks — parts concatenated), task artifacts -> the task's own
+    status message -> a bare or StreamResponse-wrapped message. FAILED
+    tasks yield "" — their status text ("内部错误…") must not
+    masquerade as an answer. Degrades to "" instead of raising."""
+    # Streaming delta chunks arrive as artifact_update events.
+    if (hasattr(chunk, "artifact_update")
+            and _has(chunk, "artifact_update")):
+        au = chunk.artifact_update
+        artifact = getattr(au, "artifact", None)
+        return "".join(filter(None, (
+            _part_text(p)
+            for p in getattr(artifact, "parts", []) or [])))
     inner = chunk.task if _has(chunk, "task") else chunk
     if _has(inner, "status") and _is_failed(inner):
         return ""

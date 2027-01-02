@@ -143,9 +143,13 @@ async def _a2a_ask(question: str, agent_url: str) -> str:
     async with httpx.AsyncClient(base_url=agent_url) as http:
         resolver = A2ACardResolver(httpx_client=http, base_url=agent_url)
         card = await resolver.get_agent_card()
+        # streaming=True: BaseClient switches to the streaming transport
+        # when the card ALSO declares streaming (negotiation is native;
+        # non-streaming servers fall back automatically — one field, no
+        # fallback code).
         client = await create_client(
             agent=card,
-            client_config=ClientConfig(streaming=False, httpx_client=http))
+            client_config=ClientConfig(streaming=True, httpx_client=http))
         request = SendMessageRequest(
             message=new_text_message(question, role=Role.ROLE_USER))
         answer = ""
