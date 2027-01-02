@@ -9,7 +9,10 @@ import { useCallback, useEffect, useReducer, useRef } from "react";
 import type { ReadableStreamDefaultReader } from "./useChatStreamTypes";
 import { chatReducer, initialState } from "./chatReducer";
 import type { ChatMessage } from "./chatReducer";
-import { deleteSession, getSession, getSessions } from "../api/client";
+import {
+  deleteSession, getSession, getSessions,
+  type SessionSummary,
+} from "../api/client";
 import { parseSSEStream } from "../api/sse";
 
 const LAST_SESSION_KEY = "agent-radar:last-session";
@@ -96,7 +99,15 @@ export function useChat() {
     [],
   );
 
-  const loadMessages = useCallback(async (sessionId: string) => {
+  const loadMessages = useCallback(async (
+    sessionId: string,
+  ): Promise<SessionSummary | null> => {
+    // Guard: switching sessions mid-stream would replace the visible
+    // history under a running answer and desync the client from the
+    // session the server is actually writing to.
+    if (inFlight.current) {
+      return null;
+    }
     const { session, messages } = await getSession(sessionId);
     dispatch({
       type: "load_messages",
@@ -120,6 +131,11 @@ export function useChat() {
 
   const removeSession = useCallback(
     async (sessionId: string) => {
+      // Guard: deleting the CURRENT session mid-stream orphans the
+      // running turn's append (dead sid) — wait for the stream.
+      if (inFlight.current && sessionIdRef.current === sessionId) {
+        return;
+      }
       await deleteSession(sessionId);
       if (sessionIdRef.current === sessionId) {
         // Deleted the current session: local state resets too.

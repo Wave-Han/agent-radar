@@ -24,7 +24,9 @@ export function ChatPage() {
   const [briefBusy, setBriefBusy] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [sessions, setSessions] = useState<SessionSummary[]>([]);
-  const [currentTitle, setCurrentTitle] = useState("");
+  // Derived from the first user bubble — the same 40-char rule the
+  // backend uses for titles; no manual syncing, no stale closures.
+  const currentTitle = messages[0]?.content?.slice(0, 40) ?? "";
 
   const submit = async () => {
     const text = draft.trim();
@@ -32,11 +34,12 @@ export function ChatPage() {
       return;
     }
     setDraft("");
+    setDrawerOpen(false);  // the drawer competes with streaming for state
     await send(text);
-    if (sessionId) {
-      // Refresh the drawer list so the current session's title shows up.
-      void listSessions().then(setSessions).catch(() => undefined);
-    }
+    // Unconditional refresh: a NEW session's first turn is exactly when
+    // the list needs the fresh row (the old `if (sessionId)` closure
+    // read the pre-send value and skipped it).
+    void listSessions().then(setSessions).catch(() => undefined);
   };
 
   const loadBrief = async () => {
@@ -60,16 +63,15 @@ export function ChatPage() {
   };
 
   const switchSession = async (id: string) => {
-    const session = await loadMessages(id);  // single fetch
-    setCurrentTitle(session.title);
-    setDrawerOpen(false);
+    // Guarded mid-stream (loadMessages returns null): stay put.
+    const session = await loadMessages(id);
+    if (session) {
+      setDrawerOpen(false);
+    }
   };
 
   const refreshAfterDelete = async (id: string) => {
     await removeSession(id);
-    if (id === sessionId) {
-      setCurrentTitle("");
-    }
     setSessions(await listSessions().catch(() => []));
   };
 
@@ -141,8 +143,10 @@ export function ChatPage() {
           <button
             className="mt-2 w-full rounded border border-accent/50 bg-accent/10 px-3 py-2 font-mono text-xs text-accent transition-colors hover:bg-accent/20"
             onClick={() => {
+              if (streaming) {
+                return;  // newSession itself no-ops mid-stream
+              }
               newSession();
-              setCurrentTitle("");
               setDrawerOpen(false);
             }}
           >
@@ -197,7 +201,6 @@ export function ChatPage() {
             disabled={streaming}
             onClick={() => {
               newSession();
-              setCurrentTitle("");
             }}
             title="开始新会话"
           >
