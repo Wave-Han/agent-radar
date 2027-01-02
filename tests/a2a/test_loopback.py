@@ -65,7 +65,7 @@ def test_streaming_loopback_delivers_incremental_chunks():
     app = build_a2a_app(answer_stream_fn=fake_run_stream,
                         base_url="http://demo")
 
-    async def ask() -> tuple[int, str, int]:
+    async def ask() -> tuple[int, str]:
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport,
                                     base_url="http://demo") as http:
@@ -92,3 +92,44 @@ def test_streaming_loopback_delivers_incremental_chunks():
     chunk_count, answer = asyncio.run(ask())
     assert chunk_count >= 2  # incremental delivery, not one blob
     assert answer == "答案是这个"  # accumulation == the full answer
+
+
+def test_streaming_client_falls_back_against_non_streaming_card():
+    # Round 26 review finding: negotiation fallback is untested. A
+    # streaming client against a BATCH card (the self-referential web
+    # mount path) must transparently fall back to a single-chunk
+    # response with the full answer.
+    import asyncio
+
+    import httpx
+
+    from a2a.client import A2ACardResolver, ClientConfig, create_client
+    from a2a.helpers import new_text_message
+    from a2a.types import Role, SendMessageRequest
+
+    from agent_radar.a2a.server import build_a2a_app, extract_answer
+
+    app = build_a2a_app(answer_fn=lambda q: f"批式答:{q}",
+                        base_url="http://batch")
+
+    async def ask() -> str:
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport,
+                                    base_url="http://batch") as http:
+            resolver = A2ACardResolver(httpx_client=http,
+                                       base_url="http://batch")
+            card = await resolver.get_agent_card()
+            assert not card.capabilities.streaming  # batch card
+            client = await create_client(
+                agent=card,
+                client_config=ClientConfig(
+                    streaming=True, httpx_client=http))
+            request = SendMessageRequest(
+                message=new_text_message("问题", role=Role.ROLE_USER))
+            answer = ""
+            async for chunk in client.send_message(request):
+                answer += extract_answer(chunk)
+            await client.close()
+            return answer
+
+    assert asyncio.run(ask()) == "批式答:问题"

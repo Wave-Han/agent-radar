@@ -138,47 +138,69 @@ class RadarAgentExecutor(AgentExecutor):
 
         artifact_id = _uuid.uuid4().hex  # stable id across ALL chunks
         first_chunk = True
-        async for ev in bridge_sync_stream(self._answer_stream_fn(query)):
-            etype = ev.get("type")
-            if etype == "delta":
-                # Stable id + explicit append sequence: first chunk creates
-                # (append unset), later chunks merge, last closes.
-                await updater.add_artifact(
-                    artifact_id=artifact_id,
-                    parts=[new_text_part(text=ev.get("content", ""),
-                                         media_type="text/plain")],
-                    append=None if first_chunk else True,
-                    last_chunk=False,
-                )
-                first_chunk = False
-            elif etype == "tool":
-                await updater.update_status(
-                    state=TaskState.TASK_STATE_WORKING,
-                    message=new_text_message(f"[调用工具:{ev.get('name', '')}]"),
-                )
-            elif etype == "route":
-                await updater.update_status(
-                    state=TaskState.TASK_STATE_WORKING,
-                    message=new_text_message(
-                        f"[已路由:{ev.get('dim', '')}]"),
-                )
-            elif etype == "done":
-                await updater.add_artifact(
-                    artifact_id=artifact_id,
-                    parts=[new_text_part(text="", media_type="text/plain")],
-                    append=not first_chunk,
-                    last_chunk=True,
-                )
-                await updater.complete(
-                    message=new_text_message("完成"))
-                return
-            elif etype == "error":
-                await updater.failed(
-                    message=new_text_message(
-                        ev.get("message", "unknown error")))
-                return
+        try:
+            async for ev in bridge_sync_stream(
+                    self._answer_stream_fn(query)):
+                outcome = await self._handle_stream_event(
+                    ev, updater, artifact_id, first_chunk)
+                if outcome == "delta":
+                    first_chunk = False  # only deltas consume the create slot
+                elif outcome in ("done", "error"):
+                    return  # terminal reached inside the handler
+        except Exception as e:  # noqa: BLE001 - FAILED terminal, never hang
+            # A real exception mid-stream (LLM 429 fallback also dead,
+            # network cut) must become a FAILED terminal — a raw stream
+            # cut would leave the client treating the partial answer as
+            # success and the task stuck WORKING (round-26 finding #1).
+            await updater.failed(message=new_text_message(f"内部错误: {e}"))
+            return
         # Generator exhausted without a terminal event (defensive).
         await updater.complete(message=new_text_message("完成"))
+
+    async def _handle_stream_event(self, ev: dict, updater: TaskUpdater,
+                                   artifact_id: str,
+                                   first_chunk: bool) -> str:
+        """Map one orchestrator stream event; returns the event type so
+        the caller can track first_chunk and terminal completion."""
+        etype = ev.get("type")
+        if etype == "delta":
+            # Stable id + explicit append sequence: first chunk creates
+            # (append unset), later chunks merge, last closes.
+            await updater.add_artifact(
+                artifact_id=artifact_id,
+                parts=[new_text_part(text=ev.get("content", ""),
+                                     media_type="text/plain")],
+                append=None if first_chunk else True,
+                last_chunk=False,
+            )
+            return "delta"
+        elif etype == "tool":
+            await updater.update_status(
+                state=TaskState.TASK_STATE_WORKING,
+                message=new_text_message(f"[调用工具:{ev.get('name', '')}]"),
+            )
+            return "tool"
+        elif etype == "route":
+            await updater.update_status(
+                state=TaskState.TASK_STATE_WORKING,
+                message=new_text_message(f"[已路由:{ev.get('dim', '')}]"),
+            )
+            return "route"
+        elif etype == "done":
+            await updater.add_artifact(
+                artifact_id=artifact_id,
+                parts=[new_text_part(text="", media_type="text/plain")],
+                append=not first_chunk,
+                last_chunk=True,
+            )
+            await updater.complete(message=new_text_message("完成"))
+            return "done"
+        elif etype == "error":
+            await updater.failed(
+                message=new_text_message(
+                    ev.get("message", "unknown error")))
+            return "error"
+        return "other"
 
 
 def build_a2a_app(answer_fn: Callable[[str], str] | None = None,

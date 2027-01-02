@@ -120,3 +120,21 @@ def test_batch_executor_unchanged_when_only_answer_fn():
     ]
     assert len(with_artifact) == 1  # one answer artifact, no chunk stream
     assert "[调用工具" not in joined and "[已路由" not in joined
+
+
+def test_streaming_executor_real_exception_becomes_failed():
+    # Round 26 review finding: a generator that RAISES mid-stream (LLM
+    # 429 fallback also dead, network cut) must become a FAILED terminal
+    # — not an HTTP stream cut with the task stuck WORKING and the
+    # client treating the partial answer as success.
+    def raising_stream(message):
+        yield {"type": "route", "dim": "jobs"}
+        yield {"type": "delta", "content": "半截"}
+        raise RuntimeError("LLM 全挂了")
+
+    executor = RadarAgentExecutor(answer_stream_fn=raising_stream)
+    queue = _QueueRecorder()
+    asyncio.run(executor.execute(_fake_context("问题"), queue))
+    joined = "".join(str(e) for e in queue.events)
+    assert "TASK_STATE_FAILED" in joined.upper()
+    assert "LLM 全挂了" in joined

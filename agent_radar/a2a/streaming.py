@@ -24,17 +24,25 @@ def bridge_sync_stream(sync_gen: Generator) -> AsyncIterator:
         running_loop = asyncio.get_running_loop()
         queue: asyncio.Queue = asyncio.Queue()
 
+        def _put(kind: str, item: object = None) -> None:
+            # During interpreter shutdown the loop may already be closed:
+            # call_soon_threadsafe raises RuntimeError, which must not
+            # cascade through except/finally into orphan excepthook
+            # traces (round-26 review finding #2).
+            try:
+                running_loop.call_soon_threadsafe(
+                    queue.put_nowait, (kind, item))
+            except RuntimeError:
+                pass  # loop closed mid-shutdown: nothing to deliver to
+
         def produce() -> None:
             try:
                 for item in sync_gen:
-                    running_loop.call_soon_threadsafe(
-                        queue.put_nowait, ("item", item))
+                    _put("item", item)
             except Exception as e:  # noqa: BLE001 - surfaced on async side
-                running_loop.call_soon_threadsafe(
-                    queue.put_nowait, ("error", e))
+                _put("error", e)
             finally:
-                running_loop.call_soon_threadsafe(
-                    queue.put_nowait, ("done", None))
+                _put("done", None)
 
         threading.Thread(target=produce, daemon=True).start()
         while True:

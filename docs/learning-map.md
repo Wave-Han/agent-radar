@@ -32,7 +32,7 @@
 | 23 | minors 清债 | 22 系列 14 项挂账(A eval 报告/B 前端/C 存储/D 文档依赖)+ 3 项显式顺延 | kind 过滤先于截断全站贯彻、verdict 随列表传递、稳定 hook 身份、中断配对、prune 隔离、半成品 dist 降级 | 238 |
 | 24 | eval 多轮用例 | multi_turn 第三类 eval(两轮承接判据)+ 全链路(kind 三类/正则/workflow) | turn2-收到-turn1-对 核心契约、judge 两轮分节、真实跑 9/9、**22c 地雷修复**(工具恒注册+降级观察串) | 251 |
 | 25 | 会话持久化 | 服务端权威历史(SQLite 两表 + /chat 重接线)+ 前端抽屉 | sid 自愈、done/error 双通道入史回传、服务端真压缩(LLM 摘要)、端点先于 catch-all 注册、浏览器全流程验证(切换/恢复) | 261 |
-| 26 | A2A 流式 | 线程桥(同步生成器→async 侧)+ 流式 executor + 客户端流式 + demo 流式 | 稳定 artifact_id + 显式 append 序列(SDK 默认每块新 uuid)、协商 SDK 原生处理、extract_answer 补 artifact_update 形态、真实跑 150 增量块 | 271 |
+| 26 | A2A 流式 | 线程桥(同步生成器→async 侧)+ 流式 executor + 客户端流式 + demo 流式 | 稳定 artifact_id + 显式 append 序列(SDK 默认每块新 uuid)、协商 SDK 原生处理、extract_answer 补 artifact_update 形态、真实跑 150 增量块、真异常→FAILED 兜底(终审) | 273 |
 
 **第 18 轮质量 eval 轨迹(EDD 实战)**:47.1% → 76.5% → 100%(搜索全灭,降级撑分)→ 94.1% → **100%(实时数据)**。教训:①通过率合格 ≠ 能力合格(judge 给诚实降级打满分);②fake 与真实类协议形状不一致 = 集成缺口(lambda 全绿、client 对象全灭);③两层吞异常把接线错误伪装成"瞬时故障",误导诊断两轮——可观测性优先。
 
