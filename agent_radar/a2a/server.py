@@ -39,8 +39,11 @@ _SKILL_META: dict[str, tuple[str, str]] = {
 }
 
 
-def build_agent_card(base_url: str) -> AgentCard:
-    """Public-facing agent card: 5 dimension experts as skills."""
+def build_agent_card(base_url: str,
+                     streaming: bool = False) -> AgentCard:
+    """Public-facing agent card: 5 dimension experts as skills.
+    streaming declares the streaming capability (round 26: flips with
+    the answer_stream_fn injection)."""
     skills = [
         AgentSkill(
             id=dim,
@@ -57,7 +60,7 @@ def build_agent_card(base_url: str) -> AgentCard:
         version="1.0.0",
         default_input_modes=["text/plain"],
         default_output_modes=["text/plain"],
-        capabilities=AgentCapabilities(streaming=False),
+        capabilities=AgentCapabilities(streaming=streaming),
         supported_interfaces=[
             # protocol_version is REQUIRED by spec 1.0 field-presence rules.
             AgentInterface(protocol_binding="JSONRPC", url=base_url,
@@ -178,11 +181,19 @@ class RadarAgentExecutor(AgentExecutor):
         await updater.complete(message=new_text_message("完成"))
 
 
-def build_a2a_app(answer_fn: Callable[[str], str], base_url: str) -> Starlette:
-    """ASGI app: card routes + JSON-RPC routes over DefaultRequestHandler."""
-    card = build_agent_card(base_url)
+def build_a2a_app(answer_fn: Callable[[str], str] | None = None,
+                  base_url: str = "http://demo",
+                  answer_stream_fn: Callable | None = None) -> Starlette:
+    """ASGI app: card routes + JSON-RPC routes over DefaultRequestHandler.
+
+    answer_stream_fn: streaming executor path (card declares streaming);
+    answer_fn alone: the 22c batch path (zero changes for existing
+    callers — web.py / __main__.py / demo.py pass positionally)."""
+    card = build_agent_card(base_url,
+                            streaming=answer_stream_fn is not None)
     handler = DefaultRequestHandler(
-        agent_executor=RadarAgentExecutor(answer_fn),
+        agent_executor=RadarAgentExecutor(
+            answer_fn=answer_fn, answer_stream_fn=answer_stream_fn),
         task_store=InMemoryTaskStore(),
         agent_card=card,
     )

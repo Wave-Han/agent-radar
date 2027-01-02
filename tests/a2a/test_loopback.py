@@ -40,3 +40,55 @@ def test_loopback_returns_answer_over_real_protocol():
     app = build_a2a_app(lambda q: f"答:{q}", "http://testserver")
     answer = asyncio.run(_ask(app, "你好"))
     assert answer == "答:你好"
+
+
+def test_streaming_loopback_delivers_incremental_chunks():
+    # Round 26 core contract: a streaming client against a streaming
+    # server receives INCREMENTAL chunks (>= 2 artifact updates before
+    # the terminal), and the accumulated text equals the full answer.
+    import asyncio
+
+    import httpx
+
+    from a2a.client import A2ACardResolver, ClientConfig, create_client
+    from a2a.helpers import new_text_message
+    from a2a.types import Role, SendMessageRequest
+
+    from agent_radar.a2a.server import build_a2a_app, extract_answer
+
+    def fake_run_stream(message, history=None):
+        yield {"type": "route", "dim": "learning"}
+        for piece in ["答", "案", "是", "这", "个"]:
+            yield {"type": "delta", "content": piece}
+        yield {"type": "done", "tools_used": []}
+
+    app = build_a2a_app(answer_stream_fn=fake_run_stream,
+                        base_url="http://demo")
+
+    async def ask() -> tuple[int, str, int]:
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport,
+                                    base_url="http://demo") as http:
+            resolver = A2ACardResolver(httpx_client=http,
+                                       base_url="http://demo")
+            card = await resolver.get_agent_card()
+            assert card.capabilities.streaming, "card declares streaming"
+            client = await create_client(
+                agent=card,
+                client_config=ClientConfig(
+                    streaming=True, httpx_client=http))
+            request = SendMessageRequest(
+                message=new_text_message("问题", role=Role.ROLE_USER))
+            chunk_count = 0
+            answer = ""
+            async for chunk in client.send_message(request):
+                text = extract_answer(chunk)
+                if text:
+                    chunk_count += 1
+                    answer += text
+            await client.close()
+            return chunk_count, answer
+
+    chunk_count, answer = asyncio.run(ask())
+    assert chunk_count >= 2  # incremental delivery, not one blob
+    assert answer == "答案是这个"  # accumulation == the full answer
