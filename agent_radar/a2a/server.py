@@ -39,8 +39,11 @@ _SKILL_META: dict[str, tuple[str, str]] = {
 }
 
 
-def build_agent_card(base_url: str) -> AgentCard:
-    """Public-facing agent card: 5 dimension experts as skills."""
+def build_agent_card(base_url: str,
+                     streaming: bool = False) -> AgentCard:
+    """Public-facing agent card: 5 dimension experts as skills.
+    streaming declares the streaming capability (round 26: flips with
+    the answer_stream_fn injection)."""
     skills = [
         AgentSkill(
             id=dim,
@@ -57,7 +60,7 @@ def build_agent_card(base_url: str) -> AgentCard:
         version="1.0.0",
         default_input_modes=["text/plain"],
         default_output_modes=["text/plain"],
-        capabilities=AgentCapabilities(streaming=False),
+        capabilities=AgentCapabilities(streaming=streaming),
         supported_interfaces=[
             # protocol_version is REQUIRED by spec 1.0 field-presence rules.
             AgentInterface(protocol_binding="JSONRPC", url=base_url,
@@ -70,11 +73,19 @@ def build_agent_card(base_url: str) -> AgentCard:
 class RadarAgentExecutor(AgentExecutor):
     """Wraps a sync answer function (str -> str) into the A2A protocol.
 
-    Exceptions inside answer_fn become a FAILED terminal event — a
+    answer_fn: batch path (round 22c) — one artifact, COMPLETED.
+    answer_stream_fn: streaming path (round 26) — the sync generator's
+    delta events stream as artifact chunks with a STABLE artifact_id
+    (first chunk append=None creates, subsequent append=True merge,
+    last_chunk=True closes); tool events become status messages.
+
+    Exceptions inside either path become a FAILED terminal event — a
     silent exception would leave the client waiting forever."""
 
-    def __init__(self, answer_fn: Callable[[str], str]) -> None:
+    def __init__(self, answer_fn: Callable[[str], str] | None = None,
+                 answer_stream_fn: Callable | None = None) -> None:
         self._answer_fn = answer_fn
+        self._answer_stream_fn = answer_stream_fn
 
     async def execute(
         self,
@@ -93,6 +104,9 @@ class RadarAgentExecutor(AgentExecutor):
             message=new_text_message("处理中..."),
         )
         query = get_message_text(context.message) or ""
+        if self._answer_stream_fn is not None:
+            await self._execute_streaming(query, updater)
+            return
         try:
             # to_thread: a blocking answer_fn must not freeze the whole
             # server loop (card GETs, other requests) while it runs.
@@ -115,12 +129,71 @@ class RadarAgentExecutor(AgentExecutor):
     ) -> None:
         raise NotImplementedError("Cancel is not supported.")
 
+    async def _execute_streaming(self, query: str,
+                                  updater: TaskUpdater) -> None:
+        """Streaming path: bridge the sync generator, map its events."""
+        import uuid as _uuid
 
-def build_a2a_app(answer_fn: Callable[[str], str], base_url: str) -> Starlette:
-    """ASGI app: card routes + JSON-RPC routes over DefaultRequestHandler."""
-    card = build_agent_card(base_url)
+        from agent_radar.a2a.streaming import bridge_sync_stream
+
+        artifact_id = _uuid.uuid4().hex  # stable id across ALL chunks
+        first_chunk = True
+        async for ev in bridge_sync_stream(self._answer_stream_fn(query)):
+            etype = ev.get("type")
+            if etype == "delta":
+                # Stable id + explicit append sequence: first chunk creates
+                # (append unset), later chunks merge, last closes.
+                await updater.add_artifact(
+                    artifact_id=artifact_id,
+                    parts=[new_text_part(text=ev.get("content", ""),
+                                         media_type="text/plain")],
+                    append=None if first_chunk else True,
+                    last_chunk=False,
+                )
+                first_chunk = False
+            elif etype == "tool":
+                await updater.update_status(
+                    state=TaskState.TASK_STATE_WORKING,
+                    message=new_text_message(f"[调用工具:{ev.get('name', '')}]"),
+                )
+            elif etype == "route":
+                await updater.update_status(
+                    state=TaskState.TASK_STATE_WORKING,
+                    message=new_text_message(
+                        f"[已路由:{ev.get('dim', '')}]"),
+                )
+            elif etype == "done":
+                await updater.add_artifact(
+                    artifact_id=artifact_id,
+                    parts=[new_text_part(text="", media_type="text/plain")],
+                    append=not first_chunk,
+                    last_chunk=True,
+                )
+                await updater.complete(
+                    message=new_text_message("完成"))
+                return
+            elif etype == "error":
+                await updater.failed(
+                    message=new_text_message(
+                        ev.get("message", "unknown error")))
+                return
+        # Generator exhausted without a terminal event (defensive).
+        await updater.complete(message=new_text_message("完成"))
+
+
+def build_a2a_app(answer_fn: Callable[[str], str] | None = None,
+                  base_url: str = "http://demo",
+                  answer_stream_fn: Callable | None = None) -> Starlette:
+    """ASGI app: card routes + JSON-RPC routes over DefaultRequestHandler.
+
+    answer_stream_fn: streaming executor path (card declares streaming);
+    answer_fn alone: the 22c batch path (zero changes for existing
+    callers — web.py / __main__.py / demo.py pass positionally)."""
+    card = build_agent_card(base_url,
+                            streaming=answer_stream_fn is not None)
     handler = DefaultRequestHandler(
-        agent_executor=RadarAgentExecutor(answer_fn),
+        agent_executor=RadarAgentExecutor(
+            answer_fn=answer_fn, answer_stream_fn=answer_stream_fn),
         task_store=InMemoryTaskStore(),
         agent_card=card,
     )
@@ -162,10 +235,19 @@ def _is_failed(inner: object) -> bool:
 def extract_answer(chunk: object) -> str:
     """Best-effort text extraction from an A2A response chunk.
 
-    Order: task artifacts -> the task's own status message -> a bare or
-    StreamResponse-wrapped message. FAILED tasks yield "" — their status
-    text ("内部错误…") must not masquerade as an answer. Degrades to ""
-    instead of raising."""
+    Shapes, in order: StreamResponse.artifact_update (streaming delta
+    chunks — parts concatenated), task artifacts -> the task's own
+    status message -> a bare or StreamResponse-wrapped message. FAILED
+    tasks yield "" — their status text ("内部错误…") must not
+    masquerade as an answer. Degrades to "" instead of raising."""
+    # Streaming delta chunks arrive as artifact_update events.
+    if (hasattr(chunk, "artifact_update")
+            and _has(chunk, "artifact_update")):
+        au = chunk.artifact_update
+        artifact = getattr(au, "artifact", None)
+        return "".join(filter(None, (
+            _part_text(p)
+            for p in getattr(artifact, "parts", []) or [])))
     inner = chunk.task if _has(chunk, "task") else chunk
     if _has(inner, "status") and _is_failed(inner):
         return ""

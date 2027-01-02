@@ -22,9 +22,14 @@ def create_session(conn: sqlite3.Connection) -> str:
 
 
 def list_sessions(conn: sqlite3.Connection, limit: int = 50) -> list[dict]:
-    """Sessions newest-first (id/title/updated_at)."""
+    """Sessions newest-first (id/title/updated_at).
+
+    Untitled rows are filtered: a first-turn disconnect leaves an empty
+    session row behind (round 25 cleanup) — they would show as ghost
+    entries with nothing to open."""
     rows = conn.execute(
         "SELECT id, title, updated_at FROM sessions "
+        "WHERE title != '' "
         "ORDER BY updated_at DESC, id LIMIT ?", (limit,)).fetchall()
     return [{"id": r["id"], "title": r["title"],
              "updated_at": r["updated_at"]} for r in rows]

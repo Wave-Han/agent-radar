@@ -200,3 +200,28 @@ def test_executor_does_not_block_the_event_loop():
 
     asyncio.run(runner())
     assert order == ["heartbeat-done", "execute-done"]
+
+
+def test_extract_answer_from_artifact_update_stream_chunk():
+    # Round 26: streaming delta chunks arrive as StreamResponse
+    # .artifact_update (a TaskArtifactUpdateEvent wrapping the artifact
+    # chunk) — the pre-fix extractor returned "" for every chunk.
+    from a2a.helpers import new_text_part
+    from a2a.types import Artifact, StreamResponse, TaskArtifactUpdateEvent
+
+    chunk = StreamResponse(artifact_update=TaskArtifactUpdateEvent(
+        artifact=Artifact(parts=[
+            new_text_part(text="答", media_type="text/plain")])))
+    assert extract_answer(chunk) == "答"
+
+
+def test_extract_answer_artifact_update_multi_part_concatenates():
+    from a2a.helpers import new_text_part
+    from a2a.types import Artifact, StreamResponse, TaskArtifactUpdateEvent
+
+    chunk = StreamResponse(artifact_update=TaskArtifactUpdateEvent(
+        artifact=Artifact(parts=[
+            new_text_part(text="答", media_type="text/plain"),
+            new_text_part(text="案", media_type="text/plain"),
+        ])))
+    assert extract_answer(chunk) == "答案"

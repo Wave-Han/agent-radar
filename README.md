@@ -1,7 +1,7 @@
 # AgentRadar
 
 ![CI](https://github.com/Wave-Han/agent-radar/actions/workflows/ci.yml/badge.svg)
-![Tests](https://img.shields.io/badge/tests-261%20passed-brightgreen)
+![Tests](https://img.shields.io/badge/tests-271%20passed-brightgreen)
 ![Python](https://img.shields.io/badge/python-3.11%2B-blue)
 
 对话式 AI agent:实时追踪 AI agent 领域的**行情与趋势**(技术生态 / 就业 / 行业动态),并基于你的个人画像给出**强个性化学习方向**建议。
@@ -61,7 +61,8 @@ python -m agent_radar.web
 
   > 隐私边界:A2A 服务**无认证**,默认只绑回环(127.0.0.1);绑 `AGENT_RADAR_HOST=0.0.0.0` 暴露后,同网段可消耗你的 API 配额并通过专家工具修改画像/记忆,请自担风险
 - **客户端**:`.env` 配置 `AGENT_RADAR_A2A_URL=<agent 地址>` 后,`ask_agent` 工具可用——学习/通用专家可咨询任意外部 A2A agent
-- **回环演示**:`python -m agent_radar.a2a.demo "问题"`——进程内完整协议往返(card 解析→message/send→应答提取),已实测带实时数据的全链路
+- **流式**:服务端逐 token 推 artifact 分块(稳定 id + append 序列),demo 已实测**150 个增量块**全链路到达;`build_a2a_app(answer_stream_fn=...)` 一行注入即可流式
+- **回环演示**:`python -m agent_radar.a2a.demo "问题"`——进程内完整协议往返(card 解析→流式应答提取),已实测带实时数据的全链路
 - 与 MCP(工具协议,7 工具)构成**双协议**完整叙事
 
 ## 测试

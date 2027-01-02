@@ -12,7 +12,7 @@ import asyncio
 
 async def ask_over_a2a(
     app, question: str, base_url: str = "http://demo",
-) -> str:
+) -> tuple[str, int]:
     """Drive an A2A app with the official client over an ASGI transport."""
     import httpx
 
@@ -28,16 +28,22 @@ async def ask_over_a2a(
     ) as http:
         resolver = A2ACardResolver(httpx_client=http, base_url=base_url)
         card = await resolver.get_agent_card()
+        # streaming=True: with the card declaring streaming, the
+        # transport streams artifact chunks as they arrive.
         client = await create_client(
             agent=card, client_config=ClientConfig(
-                streaming=False, httpx_client=http))
+                streaming=True, httpx_client=http))
         request = SendMessageRequest(
             message=new_text_message(question, role=Role.ROLE_USER))
         answer = ""
+        chunks = 0
         async for chunk in client.send_message(request):
-            answer += extract_answer(chunk)
+            text_piece = extract_answer(chunk)
+            if text_piece:
+                chunks += 1
+                answer += text_piece
         await client.close()
-    return answer
+        return answer, max(chunks, 1)
 
 
 def main(question: str | None = None) -> None:
@@ -67,13 +73,15 @@ def main(question: str | None = None) -> None:
                                  max_iterations=config.max_iterations,
                                  trace_dir="traces")
 
+    # Round 26: the streaming showcase — the executor streams artifact
+    # chunks over the bridge (per-token push), the client accumulates.
     app = build_a2a_app(
-        lambda q: orchestrator.run(q).content,
-        "http://demo",
+        base_url="http://demo",
+        answer_stream_fn=lambda q: orchestrator.run_stream(q),
     )
-    text = question or "你好,请从 A2A 协议的角度介绍一下你能做什么"
-    answer = asyncio.run(ask_over_a2a(app, text))
-    print(f"[A2A 协议往返]\n问题: {text}\n回答: {answer}")
+    text = question or "你好,请从 A2A 流式协议的角度介绍一下你能做什么"
+    answer, chunks = asyncio.run(ask_over_a2a(app, text))
+    print(f"[A2A 流式协议往返]\n问题: {text}\n(收到 {chunks} 个增量块)\n回答: {answer}")
 
 
 if __name__ == "__main__":
