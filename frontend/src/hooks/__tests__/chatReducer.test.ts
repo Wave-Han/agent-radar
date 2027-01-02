@@ -96,3 +96,33 @@ test("fetch_fail mid-stream marks the draft failed, not a clean bubble", () => {
   expect(s.messages[1].failed).toBe(true);
   expect(s.messages[1].content).toContain("半截回答");
 });
+
+
+test("load_messages replaces the list and sets the session id", () => {
+  // Round 25: session switching loads a stored conversation wholesale
+  // and binds the client to that session's id.
+  let s = chatReducer(initialState(), { type: "user", text: "旧消息" });
+  s = chatReducer(s, {
+    type: "load_messages",
+    messages: [
+      { role: "user", content: "会话一问" },
+      { role: "assistant", content: "会话一答" },
+    ],
+    sessionId: "ab".repeat(16),
+  });
+  expect(s.sessionId).toBe("ab".repeat(16));
+  expect(s.messages.map((m) => m.content)).toEqual([
+    "会话一问", "会话一答",
+  ]);
+});
+
+test("reset clears both messages and the session id", () => {
+  let s = chatReducer(initialState(), {
+    type: "load_messages",
+    messages: [{ role: "user", content: "x" }],
+    sessionId: "cd".repeat(16),
+  });
+  s = chatReducer(s, { type: "reset" });
+  expect(s.messages).toHaveLength(0);
+  expect(s.sessionId).toBe("");
+});

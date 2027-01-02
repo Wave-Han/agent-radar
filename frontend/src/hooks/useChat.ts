@@ -1,15 +1,46 @@
-/** Chat hook: POST /chat, stream SSE into the reducer, pair into history. */
+/** Chat hook: server-authoritative sessions (round 25).
+ *
+ * The client sends only the current message + its session id; history
+ * lives in the DB, compaction happens server-side. The done AND error
+ * terminal events both carry the session id — a first-turn failure
+ * must not split the session. */
 
-import { useCallback, useReducer, useRef } from "react";
-import { parseSSEStream } from "../api/sse";
-import { chatReducer, initialState } from "./chatReducer";
-import { useHistory } from "./useHistory";
+import { useCallback, useEffect, useReducer, useRef } from "react";
 import type { ReadableStreamDefaultReader } from "./useChatStreamTypes";
+import { chatReducer, initialState } from "./chatReducer";
+import type { ChatMessage } from "./chatReducer";
+import { deleteSession, getSession, getSessions } from "../api/client";
+import { parseSSEStream } from "../api/sse";
+
+const LAST_SESSION_KEY = "agent-radar:last-session";
+// Legacy client-held history key (pre round 25) — cleaned on mount.
+const LEGACY_HISTORY_KEY = "agent-radar:history";
+
+function rememberSession(sessionId: string): void {
+  try {
+    window.localStorage.setItem(LAST_SESSION_KEY, sessionId);
+  } catch {
+    // Storage unavailable: session continuity simply won't persist.
+  }
+}
+
+function forgetSession(): void {
+  try {
+    window.localStorage.removeItem(LAST_SESSION_KEY);
+  } catch {
+    // best-effort
+  }
+}
 
 export function useChat() {
   const [state, dispatch] = useReducer(chatReducer, undefined, initialState);
-  const history = useHistory();
   const inFlight = useRef(false);
+  // Mirror of the reducer's sessionId for send()'s closure (state inside
+  // a useCallback closure goes stale between renders).
+  const sessionIdRef = useRef(state.sessionId);
+  useEffect(() => {
+    sessionIdRef.current = state.sessionId;
+  }, [state.sessionId]);
 
   const send = useCallback(
     async (text: string): Promise<void> => {
@@ -19,15 +50,14 @@ export function useChat() {
       }
       inFlight.current = true;
       dispatch({ type: "user", text: message });
-      let assistant = "";
-      let errored: { message?: string; traceId?: string } | undefined;
+      let errored: { message?: string } | undefined;
       try {
         const resp = await fetch("/chat", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             message,
-            history: history.snapshot(),
+            session_id: sessionIdRef.current,
           }),
         });
         if (!resp.ok || !resp.body) {
@@ -38,50 +68,93 @@ export function useChat() {
           if (ev.type === "route") {
             dispatch({ type: "route", dim: ev.dim });
           } else if (ev.type === "delta") {
-            assistant += ev.content;
             dispatch({ type: "delta", content: ev.content });
           } else if (ev.type === "tool") {
             dispatch({ type: "tool", name: ev.name });
           } else if (ev.type === "error") {
-            errored = { message: ev.message, traceId: ev.trace_id };
+            errored = { message: ev.message };
           } else if (ev.type === "done") {
             dispatch({ type: "done", traceId: ev.trace_id });
+          }
+          // Both terminal channels bind the session id — the server
+          // heals/creates on its side and tells us which id to use.
+          if ("session_id" in ev && ev.session_id) {
+            dispatch({ type: "session_id", sessionId: ev.session_id });
+            sessionIdRef.current = ev.session_id;
+            rememberSession(ev.session_id);
           }
         }
         if (errored) {
           dispatch({ type: "error" });
         }
-        history.appendPair(message, assistant || (errored ? "(本轮失败)" : ""));
       } catch {
         dispatch({ type: "fetch_fail" });
-        // Mid-stream interruption: pair the partial answer so history
-        // stays aligned (the reducer marked the draft failed).
-        if (assistant) {
-          history.appendPair(message, assistant);
-        }
       } finally {
         inFlight.current = false;
       }
     },
-    [history],
+    [],
   );
 
-  const clear = useCallback(() => {
-    // Guard: resetting mid-stream would orphan the running turn (ghost
-    // bubble from the next delta + history rewritten at stream end).
+  const loadMessages = useCallback(async (sessionId: string) => {
+    const { session, messages } = await getSession(sessionId);
+    dispatch({
+      type: "load_messages",
+      messages: messages as ChatMessage[],
+      sessionId: session.id,
+    });
+    sessionIdRef.current = session.id;
+    rememberSession(session.id);
+    return session;
+  }, []);
+
+  const newSession = useCallback(() => {
+    // Guard: resetting mid-stream would orphan the running turn.
     if (inFlight.current) {
       return;
     }
-    // Clear BOTH storage and visible bubbles — clearing storage alone left
-    // the screen showing context the model could no longer see.
-    history.clear();
     dispatch({ type: "reset" });
-  }, [history]);
+    sessionIdRef.current = "";
+    forgetSession();
+  }, []);
+
+  const removeSession = useCallback(
+    async (sessionId: string) => {
+      await deleteSession(sessionId);
+      if (sessionIdRef.current === sessionId) {
+        // Deleted the current session: local state resets too.
+        dispatch({ type: "reset" });
+        sessionIdRef.current = "";
+        forgetSession();
+      }
+    },
+    [],
+  );
+
+  const listSessions = useCallback(async () => getSessions(), []);
+
+  // First mount: heal legacy storage keys + restore the last session.
+  useEffect(() => {
+    try {
+      window.localStorage.removeItem(LEGACY_HISTORY_KEY);
+    } catch {
+      // best-effort
+    }
+    const last = window.localStorage.getItem(LAST_SESSION_KEY);
+    if (last) {
+      void loadMessages(last).catch(() => forgetSession()); // stale → forget
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   return {
+    sessionId: state.sessionId,
     messages: state.messages,
     streaming: state.streaming,
     send,
-    clear,
+    loadMessages,
+    newSession,
+    removeSession,
+    listSessions,
   };
 }
