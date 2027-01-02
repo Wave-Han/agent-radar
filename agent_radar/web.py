@@ -247,8 +247,13 @@ def main():
                                       max_iterations=config.max_iterations,
                                       trace_dir="traces")
     # A2A mount follows AGENT_RADAR_A2A_PUBLIC_URL (advertised card URL).
+    # Sessions: the same conn as the stores + the CLI's summarizer
+    # (route-tier model) for real LLM compaction of long histories.
+    from agent_radar.cli import _build_summarizer as _build_session_summarizer
     app = build_app(orchestrator, brief_fn,
-                    a2a_base_url=_a2a_mount_url())
+                    a2a_base_url=_a2a_mount_url(),
+                    session_conn=conn,
+                    session_summarizer=_build_session_summarizer(config))
     import os
     host = os.environ.get("AGENT_RADAR_HOST", "127.0.0.1")
     port = int(os.environ.get("AGENT_RADAR_PORT", "8000"))
