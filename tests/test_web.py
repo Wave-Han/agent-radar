@@ -104,24 +104,19 @@ class _HistoryFakeOrch:
         yield {"type": "done", "tools_used": []}
 
 
-def test_chat_passes_history_to_orchestrator():
-    orch = _HistoryFakeOrch()
-    app = TestClient(build_app(orch, _brief_fn))
-    payload = {"message": "hi",
-               "history": [{"role": "user", "content": "q1"},
-                            {"role": "assistant", "content": "a1"}]}
-    r = app.post("/chat", json=payload)
-    assert r.status_code == 200
-    assert orch.received == payload["history"]
-
-
 def test_chat_without_history_defaults_to_empty():
-    orch = _HistoryFakeOrch()
-    app = TestClient(build_app(orch, _brief_fn))
-    r = app.post("/chat", json={"message": "hi"})
-    assert r.status_code == 200  # old-style clients work unchanged
-    assert orch.received == []
-
+    # Round 25: history is server-authoritative — anonymous mode (no
+    # session_conn) means the orchestrator receives NO history, and old
+    # request bodies carrying a history field are silently ignored
+    # (pydantic drops unknown fields).
+    orch2 = _SessionOrch()
+    app2 = build_app(orch2, _brief_fn2, trace_dir="no-traces")
+    client2 = TestClient(app2)
+    r2 = client2.post("/chat", json={"message": "hi",
+                                     "history": [{"role": "user",
+                                                  "content": "old"}]})
+    assert r2.status_code == 200  # old-style clients work unchanged
+    assert orch2.received[0][1] is None  # history field silently ignored
 
 # ── JSON API endpoints (round 22b) ────────────────────────────────
 
@@ -321,3 +316,198 @@ def test_api_evals_allows_multi_turn_prefix(tmp_path):
     detail = client.get(f"/api/evals/{items[0]['id']}")
     assert detail.status_code == 200
     assert detail.json()["cases"][0]["question"] == "q1"
+
+
+# ── Server-authoritative sessions (round 25) ────────────────────────
+import json as _json
+
+
+def _sse_events(text):
+    out = []
+    for line in text.splitlines():
+        if line.startswith("data:"):
+            payload = line[5:].strip()
+            if payload != "[DONE]":
+                out.append(_json.loads(payload))
+    return out
+
+
+class _SessionOrch:
+    """Records (message, history); yields route + delta + done."""
+
+    def __init__(self):
+        self.received = []
+
+    def run_stream(self, message, history=None):
+        self.received.append((message, history))
+        yield {"type": "route", "dim": "jobs"}
+        yield {"type": "delta", "content": "答"}
+        yield {"type": "done", "tools_used": []}
+
+
+def _sess_db(tmp_path):
+    # get_connection (check_same_thread=False) — TestClient runs the ASGI
+    # app in a worker thread; the production wiring shares one conn too.
+    from agent_radar.store.db import get_connection, init_db
+    conn = get_connection(str(tmp_path / "sess.db"))
+    init_db(conn)
+    return conn
+
+
+def test_chat_session_round_trip_and_history_contract(tmp_path):
+    # Round 25 core contract (server-side): turn 2's orchestrator call
+    # carries the history LOADED FROM THE DB — not the client's memory.
+    conn = _sess_db(tmp_path)
+    orch = _SessionOrch()
+    app = build_app(orch, _brief_fn2, trace_dir="no-traces",
+                    session_conn=conn)
+    client = TestClient(app)
+
+    r1 = client.post("/chat", json={"message": "问题一"})
+    done1 = next(e for e in _sse_events(r1.text) if e["type"] == "done")
+    sid = done1["session_id"]
+    assert sid  # first turn: empty session_id → created + returned
+
+    from agent_radar.store.sessions import load_messages
+    msgs = load_messages(conn, sid)
+    assert msgs == [
+        {"role": "user", "content": "问题一"},
+        {"role": "assistant", "content": "答"},
+    ]
+
+    client.post("/chat", json={"message": "问题二", "session_id": sid})
+    assert orch.received[1][1] == [
+        {"role": "user", "content": "问题一"},
+        {"role": "assistant", "content": "答"},
+    ]  # THE contract: DB-loaded history reaches the orchestrator
+
+
+def test_chat_stale_sid_self_heals(tmp_path):
+    # An unknown/invalid sid never 404s the chat: a fresh session is
+    # created transparently and the new id returned (stale client
+    # localStorage heals on the next turn).
+    conn = _sess_db(tmp_path)
+    orch = _SessionOrch()
+    app = build_app(orch, _brief_fn2, trace_dir="no-traces",
+                    session_conn=conn)
+    client = TestClient(app)
+
+    stale = "ab" * 16
+    r = client.post("/chat", json={"message": "x", "session_id": stale})
+    assert r.status_code == 200
+    done = next(e for e in _sse_events(r.text) if e["type"] == "done")
+    assert done["session_id"] and done["session_id"] != stale
+
+
+def test_chat_error_event_carries_sid_and_pairs(tmp_path):
+    # Event-channel failure (max-iterations): the error terminal must
+    # carry the sid AND the partial turn must land in the DB —
+    # otherwise the first-turn failure splits the session silently.
+    conn = _sess_db(tmp_path)
+
+    class _ErrOrch:
+        def run_stream(self, message, history=None):
+            yield {"type": "route", "dim": "jobs"}
+            yield {"type": "delta", "content": "半截"}
+            yield {"type": "error", "message": "达到最大推理轮数"}
+
+    orch = _ErrOrch()
+    app = build_app(orch, _brief_fn2, trace_dir="no-traces",
+                    session_conn=conn)
+    client = TestClient(app)
+    r = client.post("/chat", json={"message": "问题"})
+    err = next(e for e in _sse_events(r.text) if e["type"] == "error")
+    sid = err["session_id"]
+    assert sid
+    from agent_radar.store.sessions import load_messages
+    msgs = load_messages(conn, sid)
+    assert msgs[0]["content"] == "问题"
+    assert msgs[1]["content"] == "半截"  # partial answer preserved
+
+
+def test_chat_exception_path_pairs_and_carries_sid(tmp_path):
+    # Exception-channel failure (network/model): same pairing + sid —
+    # the failure matrix treats both channels identically.
+    conn = _sess_db(tmp_path)
+
+    class _BoomOrch:
+        def run_stream(self, message, history=None):
+            yield {"type": "route", "dim": "jobs"}
+            yield {"type": "delta", "content": "部分答"}
+            raise RuntimeError("网络断")
+
+    app = build_app(_BoomOrch(), _brief_fn2, trace_dir="no-traces",
+                    session_conn=conn)
+    client = TestClient(app)
+    r = client.post("/chat", json={"message": "问题"})
+    assert r.status_code == 200
+    err = next(e for e in _sse_events(r.text) if e["type"] == "error")
+    assert err["session_id"]
+    from agent_radar.store.sessions import load_messages
+    msgs = load_messages(conn, err["session_id"])
+    assert msgs[1]["content"] == "部分答"
+
+
+def test_chat_long_history_compressed_with_summarizer(tmp_path):
+    # The server-side view is REAL compaction: >max_pairs pairs +
+    # an injected summarizer yield a summary message (not a mechanical
+    # truncation) — this is the whole reason sessions live server-side.
+    from agent_radar.store.sessions import append_pair, create_session
+
+    conn = _sess_db(tmp_path)
+    sid = create_session(conn)
+    for i in range(9):  # exceeds max_pairs=8 → compaction fires
+        append_pair(conn, sid, f"问{i}", f"答{i}")
+
+    orch = _SessionOrch()
+    app = build_app(orch, _brief_fn2, trace_dir="no-traces",
+                    session_conn=conn,
+                    session_summarizer=lambda text: "SUMMARY")
+    TestClient(app).post("/chat", json={"message": "下一问",
+                                        "session_id": sid})
+    view = orch.received[0][1]
+    assert view[0]["content"].startswith("[历史摘要] ")
+    assert "SUMMARY" in view[0]["content"]
+    # the newest pairs stay verbatim after the summary
+    assert any(m["content"] == "答8" for m in view)
+
+
+def test_chat_anonymous_mode_without_session_conn():
+    # No session_conn → the old anonymous semantics: no history, no sid.
+    orch = _SessionOrch()
+    app = build_app(orch, _brief_fn2, trace_dir="no-traces")
+    client = TestClient(app)
+    r = client.post("/chat", json={"message": "x"})
+    done = next(e for e in _sse_events(r.text) if e["type"] == "done")
+    assert "session_id" not in done
+    assert orch.received[0][1] is None
+
+
+def test_sessions_endpoints_crud(tmp_path):
+    from agent_radar.store.sessions import append_pair, create_session
+
+    conn = _sess_db(tmp_path)
+    sid = create_session(conn)
+    append_pair(conn, sid, "标题问题", "答")
+    app = build_app(_SessionOrch(), _brief_fn2, trace_dir="no-traces",
+                    session_conn=conn)
+    client = TestClient(app)
+
+    listed = client.get("/api/sessions").json()
+    assert listed[0]["id"] == sid
+    assert listed[0]["title"] == "标题问题"
+
+    detail = client.get(f"/api/sessions/{sid}")
+    assert detail.status_code == 200
+    assert detail.json()["session"]["id"] == sid
+    assert detail.json()["messages"][0]["content"] == "标题问题"
+
+    # regex and unknown ids are 404s on the explicit endpoints
+    assert client.get("/api/sessions/zzz").status_code == 404
+    fresh = "cd" * 16
+    assert client.get(f"/api/sessions/{fresh}").status_code == 404
+    assert client.delete(f"/api/sessions/{fresh}").status_code == 404
+
+    assert client.delete(f"/api/sessions/{sid}").status_code == 200
+    assert client.get(f"/api/sessions/{sid}").status_code == 404
+    assert client.get("/api/sessions").json() == []

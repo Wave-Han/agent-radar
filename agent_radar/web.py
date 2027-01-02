@@ -11,18 +11,24 @@ from pydantic import BaseModel, Field
 
 from agent_radar.agent.tracing import list_traces, load_trace
 from agent_radar.config import ensure_utf8_stdout, load_config
+from agent_radar.agent.conversation import ConversationHistory
 from agent_radar.eval_store import list_evals, load_eval
+from agent_radar.store.sessions import (
+    append_pair, create_session, delete_session, get_session,
+    list_sessions, load_messages,
+)
 
 _TRACE_ID_RE = re.compile(r"[0-9a-f]{8}-\d{14}")
+_SESSION_ID_RE = re.compile(r"[0-9a-f]{32}")
 _EVAL_ID_RE = re.compile(r"(route|quality|multi_turn)-[0-9a-f]{8}-\d{14}")
 
 
 class ChatIn(BaseModel):
     message: str = ""
-    # Client-held conversation history (last ~10 messages); the server-side
-    # ConversationHistory-style budget lives with the caller. Empty for
-    # old-style clients.
-    history: list[dict] = Field(default_factory=list)
+    # Round 25: server-authoritative sessions — the client sends only the
+    # current message + its session id; history lives in the DB (the old
+    # client-held history field is GONE, contract change).
+    session_id: str = ""
 
 
 
@@ -45,7 +51,8 @@ def _a2a_mount_url() -> str | None:
 
 def build_app(orchestrator, brief_fn, trace_dir: str = "traces",
               eval_results_dir: str = "eval_results",
-              a2a_base_url: str | None = None):
+              a2a_base_url: str | None = None,
+              session_conn=None, session_summarizer=None):
     """Build the FastAPI app with injected orchestrator + brief function.
 
     a2a_base_url: when set, mounts the A2A agent (card + JSON-RPC) at
@@ -92,6 +99,31 @@ def build_app(orchestrator, brief_fn, trace_dir: str = "traces",
             raise HTTPException(status_code=404)
         return record
 
+    # ── Server-authoritative sessions (round 25) ─────────────────────
+    if session_conn is not None:
+        @app.get("/api/sessions")
+        def api_sessions():
+            return list_sessions(session_conn)
+
+        @app.get("/api/sessions/{sid}")
+        def api_session_detail(sid: str):
+            if not _SESSION_ID_RE.fullmatch(sid):
+                raise HTTPException(status_code=404)
+            session = get_session(session_conn, sid)
+            if session is None:
+                raise HTTPException(status_code=404)
+            return {"session": session,
+                    "messages": load_messages(session_conn, sid)}
+
+        @app.delete("/api/sessions/{sid}")
+        def api_session_delete(sid: str):
+            if (not _SESSION_ID_RE.fullmatch(sid)
+                    or get_session(session_conn, sid) is None):
+                raise HTTPException(status_code=404)
+            delete_session(session_conn, sid)
+            return {"ok": True}
+
+
     # ── SPA: serve the built React frontend (round 22b) ──────────────
     # Route mechanics: specific routes above always win; a path
     # matching /chat or /brief with the wrong METHOD yields
@@ -128,16 +160,55 @@ def build_app(orchestrator, brief_fn, trace_dir: str = "traces",
     @app.post("/chat")
     def chat(chat_in: ChatIn):
         def gen():
+            # Round 25: server-authoritative sessions. Resolve/heal the
+            # sid, load history from the DB, compact the view, stream —
+            # and persist the turn (both failure channels included).
+            sid = ""
+            view = None
+            if session_conn is not None:
+                sid = chat_in.session_id
+                # Self-heal: invalid format or unknown id -> fresh session
+                # (stale client localStorage heals on the next turn; the
+                # chat itself never 404s — 404s stay on GET/DELETE).
+                if (not _SESSION_ID_RE.fullmatch(sid)
+                        or get_session(session_conn, sid) is None):
+                    sid = create_session(session_conn)
+                raw = load_messages(session_conn, sid)
+                hist = ConversationHistory(max_pairs=8, keep_pairs=3,
+                                            max_chars=6000,
+                                            summarizer=session_summarizer)
+                # Rows strictly alternate user/assistant (append_pair
+                # always writes both) -> rebuild pairs by zipping halves.
+                for u, a in zip(raw[0::2], raw[1::2]):
+                    hist.append_turn(u["content"], a["content"])
+                view = hist.messages()
+
             # Explicitly close the traced stream: its finally block writes
             # the trace file, which GC-only close would delay past the
             # point a client cared.
-            it = orchestrator.run_stream(chat_in.message,
-                                        history=chat_in.history)
+            answer = ""
+            it = orchestrator.run_stream(chat_in.message, history=view)
             try:
                 for ev in it:
+                    # Accumulate the answer text for persistence.
+                    if ev["type"] == "delta":
+                        answer += ev["content"]
+                    # Terminal events (done AND error): persist the turn
+                    # and stamp the sid so the client never loses it —
+                    # a first-turn failure must not split the session.
+                    if (session_conn is not None
+                            and ev["type"] in ("done", "error")):
+                        append_pair(session_conn, sid, chat_in.message,
+                                    answer or "(本轮失败)")
+                        ev = {**ev, "session_id": sid}
                     yield f"data: {json.dumps(ev, ensure_ascii=False)}\n\n"
             except Exception as e:  # noqa: BLE001 - surface as an SSE error event
-                yield f"data: {json.dumps({'type': 'error', 'message': str(e)}, ensure_ascii=False)}\n\n"
+                # Exception-channel failure: same pairing + sid semantics.
+                if session_conn is not None:
+                    append_pair(session_conn, sid, chat_in.message,
+                                answer or "(本轮失败)")
+                yield f"data: {json.dumps({'type': 'error', 'message': str(e),
+                                        'session_id': sid}, ensure_ascii=False)}\n\n"
             finally:
                 it.close()
             yield "data: [DONE]\n\n"
