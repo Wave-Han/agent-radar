@@ -207,8 +207,8 @@ def build_app(orchestrator, brief_fn, trace_dir: str = "traces",
                 if session_conn is not None:
                     append_pair(session_conn, sid, chat_in.message,
                                 answer or "(本轮失败)")
-                yield f"data: {json.dumps({'type': 'error', 'message': str(e),
-                                        'session_id': sid}, ensure_ascii=False)}\n\n"
+                err_ev = {"type": "error", "message": str(e), "session_id": sid}
+                yield f"data: {json.dumps(err_ev, ensure_ascii=False)}\n\n"
             finally:
                 it.close()
             yield "data: [DONE]\n\n"
