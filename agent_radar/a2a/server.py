@@ -70,11 +70,19 @@ def build_agent_card(base_url: str) -> AgentCard:
 class RadarAgentExecutor(AgentExecutor):
     """Wraps a sync answer function (str -> str) into the A2A protocol.
 
-    Exceptions inside answer_fn become a FAILED terminal event — a
+    answer_fn: batch path (round 22c) — one artifact, COMPLETED.
+    answer_stream_fn: streaming path (round 26) — the sync generator's
+    delta events stream as artifact chunks with a STABLE artifact_id
+    (first chunk append=None creates, subsequent append=True merge,
+    last_chunk=True closes); tool events become status messages.
+
+    Exceptions inside either path become a FAILED terminal event — a
     silent exception would leave the client waiting forever."""
 
-    def __init__(self, answer_fn: Callable[[str], str]) -> None:
+    def __init__(self, answer_fn: Callable[[str], str] | None = None,
+                 answer_stream_fn: Callable | None = None) -> None:
         self._answer_fn = answer_fn
+        self._answer_stream_fn = answer_stream_fn
 
     async def execute(
         self,
@@ -93,6 +101,9 @@ class RadarAgentExecutor(AgentExecutor):
             message=new_text_message("处理中..."),
         )
         query = get_message_text(context.message) or ""
+        if self._answer_stream_fn is not None:
+            await self._execute_streaming(query, updater)
+            return
         try:
             # to_thread: a blocking answer_fn must not freeze the whole
             # server loop (card GETs, other requests) while it runs.
@@ -114,6 +125,57 @@ class RadarAgentExecutor(AgentExecutor):
         self, context: RequestContext, event_queue: EventQueue
     ) -> None:
         raise NotImplementedError("Cancel is not supported.")
+
+    async def _execute_streaming(self, query: str,
+                                  updater: TaskUpdater) -> None:
+        """Streaming path: bridge the sync generator, map its events."""
+        import uuid as _uuid
+
+        from agent_radar.a2a.streaming import bridge_sync_stream
+
+        artifact_id = _uuid.uuid4().hex  # stable id across ALL chunks
+        first_chunk = True
+        async for ev in bridge_sync_stream(self._answer_stream_fn(query)):
+            etype = ev.get("type")
+            if etype == "delta":
+                # Stable id + explicit append sequence: first chunk creates
+                # (append unset), later chunks merge, last closes.
+                await updater.add_artifact(
+                    artifact_id=artifact_id,
+                    parts=[new_text_part(text=ev.get("content", ""),
+                                         media_type="text/plain")],
+                    append=None if first_chunk else True,
+                    last_chunk=False,
+                )
+                first_chunk = False
+            elif etype == "tool":
+                await updater.update_status(
+                    state=TaskState.TASK_STATE_WORKING,
+                    message=new_text_message(f"[调用工具:{ev.get('name', '')}]"),
+                )
+            elif etype == "route":
+                await updater.update_status(
+                    state=TaskState.TASK_STATE_WORKING,
+                    message=new_text_message(
+                        f"[已路由:{ev.get('dim', '')}]"),
+                )
+            elif etype == "done":
+                await updater.add_artifact(
+                    artifact_id=artifact_id,
+                    parts=[new_text_part(text="", media_type="text/plain")],
+                    append=not first_chunk,
+                    last_chunk=True,
+                )
+                await updater.complete(
+                    message=new_text_message("完成"))
+                return
+            elif etype == "error":
+                await updater.failed(
+                    message=new_text_message(
+                        ev.get("message", "unknown error")))
+                return
+        # Generator exhausted without a terminal event (defensive).
+        await updater.complete(message=new_text_message("完成"))
 
 
 def build_a2a_app(answer_fn: Callable[[str], str], base_url: str) -> Starlette:
